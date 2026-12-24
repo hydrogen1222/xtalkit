@@ -850,6 +850,9 @@ Project and English manual: https://github.com/hydrogen1222/xtalkit""",
     p_shry_post.add_argument("--write-slurm", action="store_true", default=False)
     p_shry_post.set_defaults(func=cmd_shry_postprocess)
 
+    from xtalkit.disorder.cli import add_parser as add_order_parser
+    add_order_parser(sub, _path_arg)
+
     # ewald
     p_ewald = sub.add_parser(
         "ewald",

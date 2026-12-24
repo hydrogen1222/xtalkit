@@ -17,6 +17,7 @@ asks for it or stops with an error instead of guessing.
 | I want to… | Command |
 |---|---|
 | Build a CIF from refinement data | `build` |
+| Order a disordered structure (check, count, list, sample, low energy) | `order` |
 | Enumerate ordered structures from partial occupancy (small/medium) | `enumerate` |
 | Same, but the count is huge, so count first, then generate | `shry` |
 | Rank a set of ordered structures by electrostatic energy | `ewald` |
@@ -134,7 +135,38 @@ uv run xtalkit build --sg 216 --cell "9.86 9.86 9.86 90 90 90" \
 
 `build` gives the average structure with fractional occupancy. DFT needs a supercell in which every site is either occupied or empty.
 
-**Small or medium disorder: `enumerate`** (needs enumlib):
+**Start with `order`** (needs only pymatgen, nothing to compile). For any disordered CIF, first run:
+
+```bash
+uv run xtalkit order check LPSC.cif --charges Li:1 P:5 S:-2 Cl:-1
+```
+
+It reports the disordered sites, how many primitive cells your cell holds, which supercell sizes give whole atoms, charge balance, and partial positions that sit too close. Then pick one:
+
+```bash
+# 1) exact number of inequivalent configurations (writes nothing)
+uv run xtalkit order count LPSC.cif
+
+# 2) small: write all of them
+uv run xtalkit order list Bi2O3.cif --volume 4 -o Bi2O3_all
+
+# 3) large: 20 random ones, no two Li closer than 2.2 Å
+uv run xtalkit order sample LPSC.cif -n 20 --min-distance Li-Li:2.2 -o LPSC_random
+
+# 4) large: search for the 10 lowest point-charge energies
+uv run xtalkit order lowest LPSC.cif --charges Li:1 P:5 S:-2 Cl:-1 \
+  --min-distance Li-Li:2.2 --keep 10 -o LPSC_low
+```
+
+- `--supercell 2 1 1` multiplies **your CIF cell**; `--volume 4` counts **primitive** cells (`count` and `list` visit every cell shape of that size and accept `1-4`).
+- Output is POSCAR (`--format cif` for CIF), with `summary.csv` (degeneracy, energy) and `manifest.json`.
+- `--coordination B-O:2.4:3` keeps arrangements where every B has exactly 3 O within 2.4 Å (`1-3` for a range). It selects among existing sites and **does not move atoms to real bond lengths**; relax afterwards.
+- Non-integer atom counts are refused; `--allow-rounding` changes the composition, so check charge balance.
+- `lowest` is simulated annealing, not a proof of the minimum. It reports how many restarts reached the lowest energy and warns when only one did; then raise `--steps` and `--restarts`.
+
+Algorithms and validation: [disorder engine notes](docs/dev/disorder-engine.md).
+
+The two earlier routes remain. **`enumerate`** (needs enumlib):
 
 ```bash
 uv run xtalkit enumerate LPSC.cif \
@@ -146,7 +178,7 @@ uv run xtalkit enumerate LPSC.cif \
 - If occupancies cannot become integer atom counts at that size, xtalkit refuses before starting
   enumlib and suggests the nearest feasible occupancy. Avoid `--skip-preflight`: bad input can make enumlib exhaust memory.
 
-**Large counts: `shry`**, in reviewed stages `prepare → count → enum → verify`:
+**`shry`** for large counts, in reviewed stages `prepare → count → enum → verify`:
 
 ```bash
 uv run xtalkit shry prepare LPSC.cif --out ready.cif \

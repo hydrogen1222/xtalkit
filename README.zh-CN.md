@@ -16,7 +16,8 @@
 | 我想… | 命令 |
 |---|---|
 | 用精修数据建一个 CIF | `build` |
-| 把部分占据结构枚举成有序结构（中小体系） | `enumerate` |
+| 把无序结构变成有序结构（检查、计数、列举、抽样、找低能） | `order` |
+| 用 enumlib 枚举（中小体系） | `enumerate` |
 | 同上，但组合数很大，需要先计数再生成 | `shry` |
 | 按静电能给一批有序结构排序 | `ewald` |
 | 查一个空间群有哪些 Wyckoff 位置 | `info` |
@@ -37,7 +38,7 @@ uv run xtalkit --version
 ```
 
 这样就能用 `build`、`info`、`mark`、`skeleton`、`fetch`。
-`enumerate`、`shry`、`ewald` 需要额外组件，见后文[可选组件](#可选组件)。
+`order`、`enumerate`、`shry`、`ewald` 需要额外组件，见后文[可选组件](#可选组件)。
 
 ---
 
@@ -141,7 +142,38 @@ uv run xtalkit build --sg 216 --cell "9.86 9.86 9.86 90 90 90" \
 
 `build` 得到的是平均结构（带分数占据），DFT 不能直接算。需要选一个超胞，把分数占据"实例化"成整数个原子。
 
-**体系小、组合数不大时，用 `enumerate`**（需要 enumlib）：
+**先用 `order`**（只需要 pymatgen，不用编译任何东西）。拿到一个无序 CIF，第一步永远是：
+
+```bash
+uv run xtalkit order check LPSC.cif --charges Li:1 P:5 S:-2 Cl:-1
+```
+
+它会告诉你：哪些位点无序、你的晶胞等于几个原胞、多大的超胞能凑成整数个原子、电荷是否平衡、哪些部分占据位置靠得太近。然后按需要选一条：
+
+```bash
+# 1) 数一数有多少种不等价排法（不生成文件，瞬间出结果）
+uv run xtalkit order count LPSC.cif
+
+# 2) 数量小：全部写出来
+uv run xtalkit order list Bi2O3.cif --volume 4 -o Bi2O3_all
+
+# 3) 数量大：随机抽 20 个，且不允许两个 Li 近于 2.2 Å
+uv run xtalkit order sample LPSC.cif -n 20 --min-distance Li-Li:2.2 -o LPSC_random
+
+# 4) 数量大：直接搜静电能低的 10 个
+uv run xtalkit order lowest LPSC.cif --charges Li:1 P:5 S:-2 Cl:-1 \
+  --min-distance Li-Li:2.2 --keep 10 -o LPSC_low
+```
+
+- 超胞有两种写法：`--supercell 2 1 1` 是**你的 CIF 晶胞**的倍数；`--volume 4` 是**原胞**的个数（`count`、`list` 会遍历这个大小的所有超胞形状，也支持 `--volume 1-4`）。
+- 默认输出 POSCAR，`--format cif` 换成 CIF；每次都附带 `summary.csv`（简并度、能量）和 `manifest.json`（参数记录）。
+- `--coordination B-O:2.4:3` 表示"每个 B 周围 2.4 Å 内恰好 3 个 O"，也可以写范围 `1-3`。它只在现有位点上挑选排法，**不会把原子挪到真实键长**，结构仍需弛豫。
+- 占据数凑不成整数时默认拒绝；`--allow-rounding` 会改变成分，之后要自己确认电中性。
+- `lowest` 是模拟退火，不保证找到全局最低。运行结束会报告几次独立搜索达到了同一个最低能量；只有 1 次时会警告，这时应加大 `--steps`、`--restarts`。
+
+算法和验证依据见 [无序引擎说明](docs/dev/disorder-engine.md)。
+
+原有的两条路线仍然保留。**用 `enumerate`**（需要 enumlib）：
 
 ```bash
 # 先用最小范围试水
@@ -154,7 +186,7 @@ uv run xtalkit enumerate LPSC.cif \
 - 如果在当前超胞下占据数凑不成整数，程序会在运行前直接拒绝，并给出最接近的可行占据。
   不要用 `--skip-preflight` 强行绕过：输入有误时 enumlib 可能耗尽内存。
 
-**组合数很大时，用 `shry`**，按 `prepare → count → enum → verify` 分步进行，每一步都先看结果再继续：
+**组合数很大时也可以用 `shry`**，按 `prepare → count → enum → verify` 分步进行，每一步都先看结果再继续：
 
 ```bash
 uv run xtalkit shry prepare LPSC.cif --out ready.cif \
