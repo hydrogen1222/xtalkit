@@ -966,3 +966,25 @@ def test_real_shry_count_and_enumeration_smoke(tmp_path, monkeypatch):
     assert result["generated_clean_count"] == 1
     assert result["generated_poscar_count"] == 1
     assert result["backend_version"] == "1.1.8"
+
+
+@pytest.mark.parametrize("value", ["1/3", "2/3", "1/6", "11/12"])
+def test_non_terminating_occupancy_survives_decimal_round_trip(value):
+    from fractions import Fraction
+
+    from xtalkit.enumeration.cif_io import AtomRow
+    from xtalkit.enumeration.occupancy import check_integerizable, parse_fraction
+
+    exact = Fraction(value)
+    row = AtomRow("Li1", "Li", "0", "0", "0", "1").with_occupancy(exact)
+
+    assert parse_fraction(row.occupancy) == exact
+    check_integerizable(exact.denominator, {"Li": parse_fraction(row.occupancy)}, "Li1")
+
+
+def test_rounded_refinement_occupancy_is_not_snapped():
+    from fractions import Fraction
+
+    from xtalkit.enumeration.occupancy import parse_fraction
+
+    assert parse_fraction("0.1667") == Fraction(1667, 10000)

@@ -7,6 +7,7 @@ from collections import defaultdict
 from fractions import Fraction
 from math import factorial
 
+from xtalkit.enumeration.occupancy import parse_fraction
 from xtalkit.enumeration.cif_io import AtomRow, read_cif
 from xtalkit.enumeration.formula import element_symbol
 
@@ -108,8 +109,8 @@ def raw_combination_count(parent_cif: str, site_orbits: list[dict]) -> int:
         multiplicity = int(record["multiplicity"])
         occupancies: dict[str, Fraction] = defaultdict(Fraction)
         for atom in atoms:
-            occupancies[element_symbol(atom.type_symbol)] += Fraction(
-                str(atom.occupancy)
+            occupancies[element_symbol(atom.type_symbol)] += parse_fraction(
+                atom.occupancy
             )
         counts = {species: occupancy * multiplicity
                   for species, occupancy in occupancies.items()}
@@ -156,7 +157,7 @@ def _configuration(
         species = element_symbol(atom.type_symbol)
         if species == vacancy:
             continue
-        if Fraction(str(atom.occupancy)) != 1:
+        if parse_fraction(atom.occupancy) != 1:
             raise ValueError(
                 "degeneracy requires an ordered structure with unit occupancy; "
                 f"got {atom.label} {atom.type_symbol} occ={atom.occupancy}"
