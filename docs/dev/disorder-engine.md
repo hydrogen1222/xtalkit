@@ -22,11 +22,11 @@
 | Bi2O3（O 占 3/4）原胞体积 2、4 的结构数 | enumlib | 2、26 一致 |
 | Li6PS5Cl 常规胞不等价构型数 | SHRY 1.1.8 | 12,092,857,186,280 一致 |
 | 生成结果（含距离、配位约束） | 穷举全部带标号构型 | 代表集合与简并度一致 |
-| 随机空间群与占据（开发时约 1700 例） | 穷举 + pymatgen StructureMatcher | 见下 |
+| 随机空间群与占据（开发时约 2200 例） | 穷举 + pymatgen StructureMatcher | 见下 |
 | Ewald 矩阵 | pymatgen、NaCl Madelung 常数 | 一致 |
 | 退火最低能 | 穷举最低能 | 一致 |
 
-随机测试中与 StructureMatcher 仅有一处不一致（Fddd，30 对 26）。原因是 StructureMatcher 只看有原子的位置，会用不保持空位点的等距变换合并结构；给空位加标记原子后两者都是 30。
+随机测试中与 StructureMatcher 有两处不一致（都在 Fddd：30 对 26，16 对 15）。原因是 StructureMatcher 只看有原子的位置，会用不保持空位点的等距变换合并结构；给空位加标记原子后两者一致（30、16）。
 
 超大计数（约 1e29）时 SHRY 的结果在第 17 位有效数字附近与本实现不同；本实现是整数运算，且 Burnside 和可被群阶整除。
 
