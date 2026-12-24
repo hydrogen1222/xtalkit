@@ -330,3 +330,11 @@ def test_swap_delta_equals_recomputed_energy(argyrodite):
         new[i], new[j] = labels[j], labels[i]
         assert model.swap_delta(labels, model.potential(labels), i, j) == (
             pytest.approx(model.energy(new) - model.energy(labels), abs=1e-8))
+
+
+def test_overlapping_partial_positions_are_reported(tmp_path, capsys):
+    cif = write_cif(tmp_path / "split.cif", (5,) * 3 + (90,) * 3, 1, [
+        ("Li1", "Li+", 0.0, 0, 0, 0.5), ("Li2", "Li+", 0.1, 0, 0, "0.50(1)")])
+    out = tmp_path / "out"
+    assert main_with(["order", "list", cif, "-o", str(out)]) == 0
+    assert "add --min-distance" in capsys.readouterr().out

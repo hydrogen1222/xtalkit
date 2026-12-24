@@ -13,6 +13,7 @@ from xtalkit.enumeration.manifest import sha256_file, write_json
 from xtalkit.enumeration.shry_backend import validate_scaling_matrix
 
 _MAX_PAIR_TABLE = 6000  # positions x species, bounds the distance-rule table
+_OVERLAP = 1.0  # Å; closer than this two atoms cannot both be there
 
 
 def add_parser(sub, path_type) -> None:
@@ -165,6 +166,14 @@ def _problem(args, cell):
     problem = build_problem(cell, distances, coordination, args.allow_rounding)
     if not problem.n:
         raise ValueError("this CIF has no disordered site; nothing to order")
+    if args.order_command != "count":
+        from xtalkit.disorder.report import close_pairs
+
+        if not distances:
+            for a, b, d in close_pairs(cell.parent):
+                if d < _OVERLAP:
+                    print(f"[WARN] {a} and {b} have positions {d:.2f} Å apart and "
+                          "nothing stops both being filled; add --min-distance")
     if problem.changes:
         for change in problem.changes:
             print(f"[WARN] composition changed by rounding: {change}")
