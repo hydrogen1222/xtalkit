@@ -17,7 +17,12 @@ def parse_fraction(value: str | float | int) -> Fraction:
     text = str(value).strip()
     if not text:
         raise ValueError("empty occupancy value")
-    return Fraction(text)
+    exact = Fraction(text)
+    # 1/6 is written to CIF as 0.1666666666666667; recover the fraction when
+    # reading it back. The tolerance only absorbs float round-off, so rounded
+    # refinement values such as 0.1667 are left as they are.
+    snapped = exact.limit_denominator(1000000)
+    return snapped if abs(snapped - exact) < Fraction(1, 10**12) else exact
 
 
 def fraction_string(value: Fraction) -> str:

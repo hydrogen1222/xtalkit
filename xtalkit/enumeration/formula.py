@@ -8,6 +8,8 @@ from fractions import Fraction
 
 import gemmi
 
+from xtalkit.enumeration.occupancy import parse_fraction
+
 
 _ORDERED_TYPE_RE = re.compile(
     r"(?P<element>[A-Z][a-z]?)(?:(?:\d+(?:\.\d+)?)?[+-])?"
@@ -94,7 +96,7 @@ def counts_from_atom_rows(rows, vacancy_symbol: str = "X") -> OrderedDict[str, i
         if el == vac:
             continue
         el = real_element_symbol(row.type_symbol)
-        occ = Fraction(str(row.occupancy))
+        occ = parse_fraction(row.occupancy)
         if occ != 1:
             raise ValueError(
                 f"ordered output still has partial occupancy: {row.label} "
