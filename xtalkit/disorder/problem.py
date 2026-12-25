@@ -160,6 +160,7 @@ class Problem:
     conflict: np.ndarray | None = None  # (n, s, n, s) bool: forbidden pairs
     coordination: list[Coordination] = field(default_factory=list)
     changes: list[str] = field(default_factory=list)
+    base: np.ndarray | None = None     # labels kept on orbits not listed above
 
     @property
     def n(self) -> int:

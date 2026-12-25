@@ -173,6 +173,66 @@ uv run xtalkit order lowest LPSC.cif --charges Li:1 P:5 S:-2 Cl:-1 \
 
 算法和验证依据见 [无序引擎说明](docs/dev/disorder-engine.md)。
 
+### 手动工作流：enumlib / SHRY / 随机抽样
+
+三个程序吃同一个无序 CIF、同一个 `--supercell`，输出格式也相同：`native`（自带）、`enumlib`、`shry`。
+下面的 `LPSC.cif` 指 Li 和 S/Cl 都无序的文件，`LPSC_SCl.cif` 指只有 S/Cl 无序的文件。
+
+**第 0 步，先数数量**，再决定走哪条路：
+
+```bash
+uv run xtalkit order count LPSC.cif --supercell 2 1 1
+```
+
+**情况 A：数量小（几千以内），全部枚举**
+
+```bash
+# 三个程序互相对照，结构集合必须完全一致
+uv run xtalkit order crosscheck LPSC_SCl.cif --supercell 2 1 1
+# 用指定的程序枚举；--pick 5 表示从完整列表里随机挑 5 个
+uv run xtalkit order list LPSC_SCl.cif --supercell 2 1 1 --engine shry \
+  --pick 5 --charges Li:1 P:5 S:-2 Cl:-1 -o out
+```
+
+**情况 B：总数太大，但只是 Li 的缘故** —— 骨架（P/B/S/O/Cl）枚举，Li 随机放：
+
+```bash
+uv run xtalkit order hybrid LPSC.cif --engine enumlib --random Li -n 5 \
+  --min-distance Li-Li:2.2 -o out
+```
+
+骨架本身也多到列不完时，加 `--frameworks 20`：只随机抽 20 个骨架。
+`summary.csv` 里的 `weight` 列是做平均时的权重。
+
+**情况 C：什么都列不完** —— 直接随机抽样：
+
+```bash
+uv run xtalkit order sample LPSC.cif --supercell 1 2 3 -n 20 \
+  --min-distance Li-Li:2.2 -o out
+```
+
+**想自己手动跑 enum.x 或 shry**：
+
+```bash
+uv run xtalkit order export LPSC_SCl.cif --engine enumlib --supercell 2 1 1 -o job
+cat job/run.sh      # 里面就是要敲的命令，可以改
+sh job/run.sh
+# 把结果读回来：查成分、去重、套规则、按静电能排序
+uv run xtalkit order screen LPSC_SCl.cif job --supercell 2 1 1 \
+  --charges Li:1 P:5 S:-2 Cl:-1 -o screened
+```
+
+`screen` 也接受单个 POSCAR/CIF 文件。弛豫过的结构原子已经离开理想位点，读不回来。
+
+注意事项：
+
+- **不要用 `shry --sample` 当随机抽样。** 它取的是打乱顺序的搜索树里最先出现的那一批，
+  样本彼此高度相似（实测 LPSC 2×2×1 抽 40 个，一半以上的位置 40 个结构完全相同）。
+  要抽样用 `order sample`、`hybrid`，或 `list --pick`。
+- **enumlib 在无序位点多时会跑不动**，即使不等价结构只有一千多个。超时后换 `--engine shry` 或 `native`。
+- enumlib 和 SHRY 本身不认识 `--min-distance`、`--coordination`，这些规则是 xtalkit 在结果上过滤的。
+- 有填充规则时，`hybrid` 的权重是近似的：没有计入不同骨架下合法 Li 排法数目的差别。
+
 原有的两条路线仍然保留。**用 `enumerate`**（需要 enumlib）：
 
 ```bash

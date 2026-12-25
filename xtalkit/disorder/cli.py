@@ -39,8 +39,17 @@ def add_parser(sub, path_type) -> None:
     listing = command("list", "Write every inequivalent configuration")
     sample = command("sample", "Write random inequivalent configurations")
     lowest = command("lowest", "Search for low point-charge (Ewald) energy")
+    hybrid = command("hybrid", "Enumerate the framework disorder and sample "
+                               "the rest (e.g. Li) inside each framework")
+    export = command("export", "Write enumlib or SHRY input to run by hand")
+    screen = command("screen", "Check structures made by enumlib, SHRY or "
+                               "by hand; remove duplicates, apply rules")
+    crosscheck = command("crosscheck", "Compare native, enumlib and SHRY")
+    screen.add_argument("paths", nargs="+",
+                        help="structure files or engine output directories")
 
-    for p in (count, listing, sample, lowest):
+    for p in (count, listing, sample, lowest, hybrid, export, screen,
+              crosscheck):
         size = p.add_mutually_exclusive_group()
         size.add_argument("--supercell", nargs="+", metavar="N",
                           help="3 or 9 integers, multiples of YOUR cell "
@@ -54,7 +63,7 @@ def add_parser(sub, path_type) -> None:
         p.add_argument("--allow-rounding", action="store_true",
                        help="round atom counts that are not whole "
                             "(changes the composition)")
-    for p in (listing, sample, lowest):
+    for p in (listing, sample, lowest, hybrid, screen):
         p.add_argument("--min-distance", action="append", metavar="A-B:D",
                        help="never place A and B closer than D Å (repeatable)")
         p.add_argument("--coordination", action="append", metavar="A-B:R:N",
@@ -65,6 +74,36 @@ def add_parser(sub, path_type) -> None:
         p.add_argument("--format", choices=["vasp", "cif"], default="vasp")
     listing.add_argument("--limit", type=int, default=10_000,
                          help="refuse to write more than this (default: 10000)")
+    for p in (listing, hybrid, export):
+        p.add_argument("--engine", choices=["native", "enumlib", "shry"],
+                       default="enumlib" if p is export else "native",
+                       help="which program enumerates (default: %(default)s)")
+    for p in (listing, hybrid, screen):
+        p.add_argument("--charges", nargs="+",
+                       help="add Ewald energies, e.g. Li:1 P:5 S:-2 Cl:-1")
+    for p in (listing, hybrid, crosscheck):
+        p.add_argument("--timeout", type=float, default=600,
+                       help="seconds allowed for enum.x / SHRY (default: 600)")
+    crosscheck.add_argument("--limit", type=int, default=10_000)
+    export.add_argument("--limit", type=int, default=100_000,
+                        help="refuse cells with more structures than this "
+                             "(default: 100000)")
+    export.add_argument("-o", "--output", type=path_type, required=True,
+                        help="new or empty directory for the input files")
+    hybrid.add_argument("--limit", type=int, default=2000,
+                        help="enumerate all frameworks up to this many "
+                             "(default: 2000)")
+    hybrid.add_argument("--random", default="Li",
+                        help="species placed at random, comma separated "
+                             "(default: Li); the others are enumerated")
+    hybrid.add_argument("--frameworks", type=int,
+                        help="use only this many frameworks, drawn at random")
+    hybrid.add_argument("-n", "--number", type=int, default=5,
+                        help="random fillings per framework (default: 5)")
+    hybrid.add_argument("--seed", type=int, default=0)
+    listing.add_argument("--pick", type=int,
+                         help="write only N structures drawn from the complete list")
+    listing.add_argument("--seed", type=int, default=0)
     sample.add_argument("-n", "--number", type=int, default=20)
     sample.add_argument("--seed", type=int, default=0)
     lowest.add_argument("--charges", nargs="+", required=True,
@@ -119,7 +158,7 @@ def _cells(args, parent):
         yield (f"supercell {scaling}",
                build_supercell(parent, matrix_from_input(parent, scaling)), False)
         return
-    if args.order_command in ("sample", "lowest"):
+    if args.order_command not in ("count", "list"):
         from xtalkit.disorder.problem import shortest_translation
 
         if args.volume < 1:
@@ -237,50 +276,6 @@ def _count(args, parent) -> None:
               "cell are included here; `order list` leaves them out)")
 
 
-def _list(args, parent) -> None:
-    from xtalkit.disorder.counting import count_inequivalent
-    from xtalkit.disorder.generate import (
-        LimitExceeded,
-        enumerate_configurations,
-        has_smaller_period,
-    )
-
-    if args.limit < 1:
-        raise ValueError("--limit must be at least 1")
-    problems = []
-    expected = 0
-    for name, cell, shapes in _cells(args, parent):
-        problem = _problem(args, cell)
-        if not problem.constrained:
-            expected += count_inequivalent(problem)
-            if expected > args.limit:
-                raise ValueError(
-                    f"at least {expected:,} configurations, more than --limit "
-                    f"{args.limit:,}. Use `order sample` or `order lowest`, "
-                    "or raise --limit")
-        problems.append((name, problem, shapes))
-
-    writer = _Writer(args, ["cell", "degeneracy"])
-    for name, problem, shapes in problems:
-        try:
-            for labels, degeneracy in enumerate_configurations(
-                    problem, limit=args.limit):
-                # With --volume, a structure repeating a smaller cell belongs
-                # to that smaller size.
-                if shapes and has_smaller_period(problem, labels):
-                    continue
-                writer.add(problem, labels, reduce_basis=shapes,
-                           cell=name, degeneracy=degeneracy)
-                if len(writer.rows) > args.limit:
-                    raise LimitExceeded(f"more than {args.limit} configurations")
-        except LimitExceeded as exc:
-            raise ValueError(
-                f"{exc}; the output directory is INCOMPLETE") from exc
-    if not writer.rows:
-        print("[WARN] no configuration satisfies the rules in this cell")
-    writer.close(parent, complete=True)
-
-
 def _sample(args, parent) -> None:
     from xtalkit.disorder.sampling import sample_configurations
 
@@ -345,8 +340,13 @@ def run(args) -> int:
 
             print(describe(parent, parse_charges(args.charges)))
         else:
-            {"count": _count, "list": _list, "sample": _sample,
-             "lowest": _lowest}[args.order_command](args, parent)
+            from xtalkit.disorder import workflow
+
+            {"count": _count, "sample": _sample, "lowest": _lowest,
+             "list": workflow.run_list, "export": workflow.run_export,
+             "screen": workflow.run_screen, "hybrid": workflow.run_hybrid,
+             "crosscheck": workflow.run_crosscheck,
+             }[args.order_command](args, parent)
         return 0
     except (ValueError, RuntimeError, OSError) as exc:
         print(f"[ERR] {exc}", file=sys.stderr)

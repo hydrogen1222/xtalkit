@@ -196,6 +196,12 @@ The optional postprocess stage and recovery steps are in the [SHRY guide](docs/u
 > The enumerators do not know this and will produce such configurations. Filter by the shortest
 > Li–Li distance after enumeration.
 
+### Same input, three engines
+
+`order list --engine native|enumlib|shry` enumerates one supercell; `crosscheck` requires all three to give the same set. `hybrid --random Li` enumerates the framework disorder and places Li at random inside each framework. `export` writes enumlib or SHRY input with a `run.sh` to run by hand, and `screen` reads the results back (composition check, duplicates, rules, Ewald).
+
+Do not use `shry --sample` as a random sample: its picks are strongly correlated. enum.x may not finish when several sites are disordered at once.
+
 ## Finally: rank by Ewald energy
 
 ```bash

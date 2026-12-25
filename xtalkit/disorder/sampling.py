@@ -12,7 +12,8 @@ from xtalkit.disorder.problem import Problem
 
 def random_labels(problem: Problem, rng) -> np.ndarray:
     """Uniform random labelled configuration with the right composition."""
-    labels = np.zeros(problem.n, np.int8)
+    labels = (np.zeros(problem.n, np.int8) if problem.base is None
+              else problem.base.copy())
     for slots, counts in zip(problem.orbit_slots, problem.counts):
         pool = np.repeat(np.arange(len(counts)), counts)
         labels[slots] = rng.permutation(pool)
