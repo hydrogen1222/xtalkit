@@ -576,6 +576,7 @@ def cmd_shry_postprocess(args) -> int:
 def cmd_ewald(args) -> int:
     """Run 'ewald': batch Ewald electrostatic energy ranking."""
     try:
+        from xtalkit.progress import Progress
         from xtalkit.ewald import (
             batch_ewald,
             parse_charges,
@@ -594,6 +595,7 @@ def cmd_ewald(args) -> int:
             per_atom=args.per_atom,
             layout=args.layout,
             jobs=args.jobs,
+            progress=lambda n: Progress("计算静电能", n).update,
         )
         descending = args.sort == "desc"
         rows = sorted(rows, key=lambda row: row.ewald_energy, reverse=descending)
@@ -620,6 +622,8 @@ def cmd_ewald(args) -> int:
                 selected_name=args.selected_name,
                 remaining_name=args.remaining_name,
                 move=args.move,
+                progress=lambda n: Progress(
+                    "移动文件" if args.move else "复制文件", n).update,
             )
             print(
                 f"Grouped into: {group_info['selected_dir']} "

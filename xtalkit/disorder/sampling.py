@@ -73,7 +73,8 @@ class SampleResult:
 
 
 def sample_configurations(problem: Problem, number: int, seed: int = 0,
-                          max_rejections: int = 2000) -> SampleResult:
+                          max_rejections: int = 2000,
+                          progress=None) -> SampleResult:
     """Draw up to ``number`` symmetry-inequivalent configurations.
 
     Without rules every labelled configuration is equally likely, so a class
@@ -122,4 +123,6 @@ def sample_configurations(problem: Problem, number: int, seed: int = 0,
         repeats = 0
         seen.add(key)
         out.append((labels.copy(), degeneracy_of(problem, labels)))
+        if progress:
+            progress(len(out))
     return SampleResult(out, draws, method)

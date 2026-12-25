@@ -175,7 +175,8 @@ def _still_allowed(problem: Problem, new, i, j) -> np.ndarray:
 def anneal(problem: Problem, model: EwaldModel, keep: int = 10,
            steps: int | None = None, restarts: int = 32, seed: int = 0,
            t_start: float = 2.0, t_end: float = 0.02,
-           restart_minima: list | None = None):
+           restart_minima: list | None = None,
+           progress=None):
     """Simulated annealing over swaps; returns the lowest distinct minima found.
 
     ``restarts`` independent chains run side by side for ``steps`` swaps each
@@ -228,6 +229,8 @@ def anneal(problem: Problem, model: EwaldModel, keep: int = 10,
     values, aa = model.values, model.aa
     diagonal = np.diag(aa)
     for step in range(steps if orbits else 0):
+        if progress and step % 500 == 0:
+            progress(step)
         temperature *= cooling
         i, j = _propose(problem, orbits, weights, labels, rng)
         new = labels.copy()
@@ -253,6 +256,8 @@ def anneal(problem: Problem, model: EwaldModel, keep: int = 10,
         worst = -heap[0][0] if len(heap) >= keep else np.inf
         for chain in moved[energy[moved] < worst - 1e-9]:
             offer(energy[chain], labels[chain], int(chain))
+    if progress:
+        progress(steps)
     if restart_minima is not None:
         restart_minima.extend(float(v) for v in lowest)
     found = [(model.energy(x), x, degeneracy_of(problem, x), restart)

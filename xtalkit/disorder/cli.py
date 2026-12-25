@@ -11,6 +11,7 @@ import numpy as np
 from xtalkit import __version__
 from xtalkit.enumeration.manifest import sha256_file, write_json
 from xtalkit.enumeration.shry_backend import validate_scaling_matrix
+from xtalkit.progress import Progress, worker_count
 
 _MAX_PAIR_TABLE = 6000  # positions x species, bounds the distance-rule table
 _OVERLAP = 1.0  # Å; closer than this two atoms cannot both be there
@@ -106,6 +107,9 @@ def add_parser(sub, path_type) -> None:
     listing.add_argument("--seed", type=int, default=0)
     sample.add_argument("-n", "--number", type=int, default=20)
     sample.add_argument("--seed", type=int, default=0)
+    for p in (sample, lowest):
+        p.add_argument("--jobs", type=int, default=1,
+                       help="processes to use (0 = every core; default 1)")
     lowest.add_argument("--charges", nargs="+", required=True,
                         help="e.g. Li:1 P:5 S:-2 Cl:-1")
     lowest.add_argument("--keep", type=int, default=10,
@@ -277,32 +281,64 @@ def _count(args, parent) -> None:
 
 
 def _sample(args, parent) -> None:
+    from xtalkit.disorder.parallel import sample_parallel
     from xtalkit.disorder.sampling import sample_configurations
 
     (name, cell, reduce_basis), = _cells(args, parent)
     problem = _problem(args, cell)
-    result = sample_configurations(problem, args.number, args.seed)
+    workers = worker_count(args.jobs)
     writer = _Writer(args, ["cell", "degeneracy"])
-    for labels, degeneracy in result.configurations:
-        writer.add(problem, labels, reduce_basis, cell=name,
-                   degeneracy=degeneracy)
-    if len(result.configurations) < args.number:
-        print(f"[WARN] only {len(result.configurations)} distinct "
-              "configuration(s) found")
-    print(f"method: {result.method}")
-    writer.close(parent, method=result.method)
+    bar = Progress("抽样", args.number)
+    if workers == 1:
+        result = sample_configurations(problem, args.number, args.seed,
+                                       progress=bar.update)
+        method = result.method
+        bar = Progress("写结构文件", len(result.configurations))
+        for labels, degeneracy in result.configurations:
+            writer.add(problem, labels, reduce_basis, cell=name,
+                       degeneracy=degeneracy)
+            bar.update(len(writer.rows))
+    else:
+        # Written as they arrive, so an interrupted run keeps what it made.
+        used = []
+        for labels, degeneracy, method in sample_parallel(
+                problem, args.number, args.seed, workers):
+            writer.add(problem, labels, reduce_basis, cell=name,
+                       degeneracy=degeneracy)
+            if method not in used:
+                used.append(method)
+            bar.update(len(writer.rows))
+        method = " / ".join(used)
+    if len(writer.rows) < args.number:
+        print(f"[WARN] only {len(writer.rows)} distinct configuration(s) found")
+    print(f"method: {method}")
+    writer.close(parent, method=method)
 
 
 def _lowest(args, parent) -> None:
     from xtalkit.disorder.energy import EwaldModel, anneal, parse_charges
+    from xtalkit.disorder.parallel import anneal_parallel
 
     (name, cell, reduce_basis), = _cells(args, parent)
     problem = _problem(args, cell)
     model = EwaldModel(problem, parse_charges(args.charges))
     minima: list[float] = []
-    found = anneal(problem, model, keep=args.keep, steps=args.steps,
-                   restarts=args.restarts, seed=args.seed,
-                   restart_minima=minima)
+    workers = worker_count(args.jobs)
+    steps = args.steps
+    if steps is None:
+        steps = max(20_000, 1000 * problem.n)
+    if args.keep < 1 or steps < 1 or args.restarts < 1:
+        raise ValueError("keep, steps and restarts must be at least 1")
+    bar = Progress("模拟退火（步数）", steps)
+    if workers == 1:
+        found = anneal(problem, model, keep=args.keep, steps=steps,
+                       restarts=args.restarts, seed=args.seed,
+                       restart_minima=minima, progress=bar.update)
+    else:
+        found = anneal_parallel(problem, model, args.keep, steps,
+                                args.restarts, args.seed, workers,
+                                progress=bar.update, restart_minima=minima)
+        bar.update(steps)
     hits = sum(value - found[0][0] < 1e-4 for value in minima)
     print(f"lowest energy reached by {hits} of {len(minima)} restarts")
     if hits < 2:

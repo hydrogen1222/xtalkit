@@ -264,6 +264,23 @@ uv run xtalkit shry verify SHRY_run --target-formula Li6PS5Cl
 > 物理上不可能同时有 Li。枚举工具并不知道这一点，会生成很多这种"两个位置都被占"的构型。
 > 枚举之后最好按最短 Li–Li 距离过滤一遍，再进入下一步。
 
+### 多核和进度
+
+`order sample`、`order lowest`、`ewald` 都可以用 `--jobs` 指定进程数（`0` 表示用全部核心），并在屏幕上显示进度和预计剩余时间。
+
+```bash
+# 抽 10 万个，100 个进程
+uv run xtalkit order sample LPSC.cif --supercell 1 2 3 -n 100000 --seed 1 \
+    --jobs 100 --format cif -o samples
+# 批量算静电能
+uv run xtalkit ewald samples --charges Li:1 P:5 S:-2 Cl:-1 \
+    --jobs 100 --top-n 100 --group --out ranking.csv
+```
+
+- `sample --jobs` 大于 1 时，结构边抽边写，中途停止也能保留已写出的文件（此时还没有 `summary.csv`）。同一个 `--seed`，进程数不同（只要大于 1）结果相同；和 `--jobs 1` 的结果不同。
+- `lowest --jobs` 把 `--restarts` 条搜索链分给各进程，所以 `--restarts` 至少要和进程数一样大才能用满；结果取决于 `--seed` 和进程数。
+- 把屏幕输出重定向到文件时，进度每 10 秒记一行。
+
 ## 最后：用 Ewald 能挑出低能构型
 
 ```bash

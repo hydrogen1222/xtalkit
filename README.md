@@ -202,6 +202,8 @@ The optional postprocess stage and recovery steps are in the [SHRY guide](docs/u
 
 Do not use `shry --sample` as a random sample: its picks are strongly correlated. enum.x may not finish when several sites are disordered at once.
 
+`order sample`, `order lowest` and `ewald` accept `--jobs N` (0 = all cores) and report progress and estimated time remaining.
+
 ## Finally: rank by Ewald energy
 
 ```bash

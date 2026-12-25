@@ -11,6 +11,8 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from xtalkit.progress import process_pool, worker_count
+
 
 @dataclass(frozen=True)
 class EwaldRow:
@@ -151,7 +153,7 @@ def _assign_oxidation_states(structure, charges, guess: bool, specie_type) -> No
 def _is_structure_file(name: str) -> bool:
     """Return True for file names that pymatgen commonly reads as structures."""
     upper = name.upper()
-    return name.lower().endswith(".cif") or upper.startswith("POSCAR") or upper.startswith("CONTCAR")
+    return name.lower().endswith((".cif", ".vasp")) or upper.startswith("POSCAR") or upper.startswith("CONTCAR")
 
 
 def _iter_flat_entries(paths: list[str]):
@@ -235,6 +237,7 @@ def batch_ewald(
     per_atom: bool = False,
     layout: str = "flat",
     jobs: int = 1,
+    progress=None,
 ) -> list[EwaldRow]:
     """Compute Ewald energy for every structure under ``paths`` and rank them."""
     if charges is not None and guess:
@@ -247,11 +250,11 @@ def batch_ewald(
     if not entries:
         raise ValueError(
             f"no structure files found under {paths} with layout={layout!r} "
-            "(looked for CIF/POSCAR/CONTCAR files)"
+            "(looked for CIF/.vasp/POSCAR/CONTCAR files)"
         )
 
-    workers = (os.cpu_count() or 1) if jobs == 0 else jobs
-    workers = max(1, min(workers, len(entries)))
+    workers = max(1, min(worker_count(jobs), len(entries)))
+    tick = progress(len(entries)) if progress else None
     if workers == 1 or len(entries) == 1:
         for source_root, path, relative_path in entries:
             rows.append(_score_structure_entry(
@@ -262,8 +265,10 @@ def batch_ewald(
                 guess=guess,
                 per_atom=per_atom,
             ))
+            if tick:
+                tick(len(rows))
     else:
-        with cf.ProcessPoolExecutor(max_workers=workers) as pool:
+        with process_pool(workers) as pool:
             futures = [
                 pool.submit(
                     _score_structure_entry,
@@ -281,6 +286,8 @@ def batch_ewald(
                     rows.append(future.result())
                 except Exception as exc:  # noqa: BLE001
                     raise RuntimeError(str(exc)) from exc
+                if tick:
+                    tick(len(rows))
 
     formulas = {row.formula for row in rows}
     if len(formulas) > 1:
@@ -384,6 +391,7 @@ def group_rows(
     selected_name: str = "selected",
     remaining_name: str = "rest",
     move: bool = False,
+    progress=None,
 ) -> dict[str, str]:
     """Copy or move ranked structures into two folders."""
     for label, name in (("selected_name", selected_name),
@@ -449,8 +457,11 @@ def group_rows(
     for directory in (selected_dir, remaining_dir):
         if not directory.exists():
             directory.mkdir(parents=True)
-    for src, dst in plans:
+    tick = progress(len(plans)) if progress else None
+    for done, (src, dst) in enumerate(plans, 1):
         _copy_or_move(src, dst, move)
+        if tick:
+            tick(done)
 
     return {
         "selected_dir": str(selected_dir),
