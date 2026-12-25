@@ -58,8 +58,8 @@ def add_parser(sub, path_type) -> None:
         p.add_argument("--min-distance", action="append", metavar="A-B:D",
                        help="never place A and B closer than D Å (repeatable)")
         p.add_argument("--coordination", action="append", metavar="A-B:R:N",
-                       help="every A has N (or LO-HI) B neighbours within R Å "
-                            "(repeatable)")
+                       help="every A has N (or LO-HI) B neighbours within R Å; "
+                            "B can be a sum such as S+O (repeatable)")
         p.add_argument("-o", "--output", type=path_type, required=True,
                        help="new or empty output directory")
         p.add_argument("--format", choices=["vasp", "cif"], default="vasp")

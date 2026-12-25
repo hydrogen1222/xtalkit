@@ -160,7 +160,7 @@ uv run xtalkit order lowest LPSC.cif --charges Li:1 P:5 S:-2 Cl:-1 \
 
 - `--supercell 2 1 1` multiplies **your CIF cell**; `--volume 4` counts **primitive** cells (`count` and `list` visit every cell shape of that size and accept `1-4`).
 - Output is POSCAR (`--format cif` for CIF), with `summary.csv` (degeneracy, energy) and `manifest.json`.
-- `--coordination B-O:2.4:3` keeps arrangements where every B has exactly 3 O within 2.4 Å (`1-3` for a range). It selects among existing sites and **does not move atoms to real bond lengths**; relax afterwards.
+- `--coordination B-O:2.4:3` keeps arrangements where every B has exactly 3 O within 2.4 Å (`1-3` for a range); `P-S+O:2.4:4` counts S and O together. It selects among existing sites and **does not move atoms to real bond lengths**; relax afterwards.
 - Non-integer atom counts are refused; `--allow-rounding` changes the composition, so check charge balance.
 - `lowest` is simulated annealing, not a proof of the minimum. It reports how many restarts reached the lowest energy and warns when only one did; then raise `--steps` and `--restarts`.
 

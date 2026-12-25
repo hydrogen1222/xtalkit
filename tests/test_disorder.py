@@ -92,7 +92,10 @@ def neighbour_count(problem, labels, center, radius, other):
     """Independent neighbour count over an explicit block of periodic images."""
     cell = problem.cell
     chosen = dict(zip(problem.active.tolist(), labels.tolist()))
-    names = [problem.species[chosen[i]] for i in range(cell.n_positions)]
+    names = [problem.species[chosen[i]] if i in chosen
+             else next(iter(cell.parent.orbits[cell.orbit[i]]["species"]))
+             for i in range(cell.n_positions)]
+    wanted = other.split("+")
     shifts = np.array(list(itertools.product(range(-3, 4), repeat=3)))
     out = []
     for i in range(cell.n_positions):
@@ -100,7 +103,7 @@ def neighbour_count(problem, labels, center, radius, other):
             continue
         number = 0
         for j in range(cell.n_positions):
-            if names[j] == other:
+            if names[j] in wanted:
                 d = np.linalg.norm(
                     (cell.frac[j] + shifts - cell.frac[i]) @ cell.lattice, axis=1)
                 number += int(((d < radius) & (d > 1e-4)).sum())
@@ -162,6 +165,27 @@ def test_generation_matches_brute_force(toy, distances, coordination):
         assert sum(d for _, d in got) == len(allowed)
         if not problem.constrained:
             assert count_inequivalent(problem) == len(got)
+
+
+@pytest.mark.parametrize("rule", [
+    "P-S+O:2.7:11-13", "P-S:2.7:10-11", "S-P:2.7:1-6", "B-O+S:2.7:12"])
+def test_coordination_counts_ordered_and_disordered_neighbours(tmp_path, rule):
+    """S sits on an ordered site and on a site shared with O and vacancies."""
+    parent = load_parent(write_cif(
+        tmp_path / "mixed.cif", (3,) * 3 + (90,) * 3, 221, [
+            ("P1", "P", 0, 0, 0, 0.75), ("B1", "B", 0, 0, 0, 0.25),
+            ("S1", "S", 0.5, 0.5, 0.5, 0.5), ("O1", "O", 0.5, 0.5, 0.5, 0.25),
+            ("S2", "S", 0.5, 0, 0, 1)]))
+    (a, b, r, lo, hi), = rules = parse_coordination([rule])
+    kept = total = 0
+    for h in inequivalent_shapes(parent, 4):
+        problem = build_problem(build_supercell(parent, h), None, rules)
+        for labels in every_labeling(problem):
+            expected = all(lo <= n <= hi
+                           for n in neighbour_count(problem, labels, a, r, b))
+            assert problem.is_allowed(labels) == expected
+            kept, total = kept + expected, total + 1
+    assert 0 < kept < total
 
 
 def test_argyrodite_count_equals_shry(argyrodite):
@@ -281,6 +305,14 @@ def test_command_writes_structures(tmp_path, bi2o3, extra):
         assert composition["O"] == 1.5 * composition["Bi"]
     # A second run never mixes with the first.
     assert main_with(["order", command, bi2o3, *rest, "-o", str(out)]) == 1
+
+
+def test_element_order_is_the_same_in_every_file(tmp_path, toy):
+    out = tmp_path / "sampled"
+    assert main_with(["order", "sample", toy, "--supercell", "2", "2", "1",
+                      "-n", "6", "-o", str(out)]) == 0
+    orders = {p.read_text().splitlines()[5] for p in out.glob("*.vasp")}
+    assert orders == {"P B S O"}
 
 
 def test_check_and_count_commands(argyrodite, capsys):

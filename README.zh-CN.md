@@ -167,7 +167,7 @@ uv run xtalkit order lowest LPSC.cif --charges Li:1 P:5 S:-2 Cl:-1 \
 
 - 超胞有两种写法：`--supercell 2 1 1` 是**你的 CIF 晶胞**的倍数；`--volume 4` 是**原胞**的个数（`count`、`list` 会遍历这个大小的所有超胞形状，也支持 `--volume 1-4`）。
 - 默认输出 POSCAR，`--format cif` 换成 CIF；每次都附带 `summary.csv`（简并度、能量）和 `manifest.json`（参数记录）。
-- `--coordination B-O:2.4:3` 表示"每个 B 周围 2.4 Å 内恰好 3 个 O"，也可以写范围 `1-3`。它只在现有位点上挑选排法，**不会把原子挪到真实键长**，结构仍需弛豫。
+- `--coordination B-O:2.4:3` 表示"每个 B 周围 2.4 Å 内恰好 3 个 O"，也可以写范围 `1-3`；`P-S+O:2.4:4` 表示 S 和 O 合起来算。它只在现有位点上挑选排法，**不会把原子挪到真实键长**，结构仍需弛豫。
 - 占据数凑不成整数时默认拒绝；`--allow-rounding` 会改变成分，之后要自己确认电中性。
 - `lowest` 是模拟退火，不保证找到全局最低。运行结束会报告几次独立搜索达到了同一个最低能量；只有 1 次时会警告，这时应加大 `--steps`、`--restarts`。
 

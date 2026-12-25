@@ -108,9 +108,10 @@ def parse_min_distances(tokens) -> list[tuple[str, str, float]]:
 
 
 def parse_coordination(tokens) -> list[tuple[str, str, float, int, int]]:
-    """Parse ``B-O:2.4:3`` or ``B-O:2.4:1-3``.
+    """Parse ``B-O:2.4:3``, ``B-O:2.4:1-3`` or ``P-S+O:2.4:3-4``.
 
-    Every B must have that many O neighbours within 2.4 Å.
+    Every B must have that many O neighbours within 2.4 Å; ``S+O`` counts
+    both species together.
     """
     rules = []
     for token in tokens or []:
@@ -123,10 +124,13 @@ def parse_coordination(tokens) -> list[tuple[str, str, float, int, int]]:
         except ValueError as exc:
             raise ValueError(
                 f"bad --coordination {token!r}; expected e.g. B-O:2.4:3 or "
-                "B-O:2.4:1-3") from exc
+                "P-S+O:2.4:3-4") from exc
         if not (radius > 0 and np.isfinite(radius)) or not 0 <= low <= high:
             raise ValueError(f"bad numbers in {token!r}")
-        rules.append((*_element_pair(pair, token), radius, low, high))
+        center, neighbour = _element_pair(pair, token)
+        if not all(neighbour.split("+")):
+            raise ValueError(f"bad species list in {token!r}")
+        rules.append((center, neighbour, radius, low, high))
     return rules
 
 
@@ -135,7 +139,7 @@ class Coordination:
     center: int             # label index of the central species, -1 if fixed
     centers: np.ndarray     # variable or fixed positions that can be a centre
     neighbours: np.ndarray  # (len(centers), n_active) image counts
-    neighbour: int          # label index of the neighbour species, -1 if fixed
+    neighbour: np.ndarray   # label indices counted as neighbours, may be empty
     fixed: np.ndarray       # neighbours contributed by ordered atoms
     low: int
     high: int
@@ -185,9 +189,7 @@ class Problem:
     def coordination_violations(self, labels: np.ndarray) -> int:
         total = 0
         for rule in self.coordination:
-            number = rule.fixed.copy()
-            if rule.neighbour >= 0:
-                number += rule.neighbours @ (labels == rule.neighbour)
+            number = rule.fixed + rule.neighbours @ np.isin(labels, rule.neighbour)
             if rule.center >= 0:
                 number = number[labels[rule.centers] == rule.center]
             total += int(np.maximum(rule.low - number, 0).sum()
@@ -285,24 +287,27 @@ def _add_coordination_rules(problem: Problem, rules) -> None:
     fixed = _fixed_elements(problem)
     points = cell.frac[problem.active]
     for a, b, radius, low, high in rules:
-        _check_known(problem, fixed, a, b)
-        if a not in problem.species and b not in problem.species:
+        names = b.split("+")
+        _check_known(problem, fixed, a, *names)
+        if not {a, *names} & set(problem.species):
             raise ValueError(f"rule {a}-{b} involves only ordered atoms")
-        center = problem.species.index(a) if a in problem.species else -1
-        neighbour = problem.species.index(b) if b in problem.species else -1
-        if center >= 0:
-            centers, positions = np.arange(problem.n), points
-        else:
-            centers, positions = fixed[a], cell.frac[fixed[a]]
-        if neighbour >= 0:
+        labels = np.array([problem.species.index(x) for x in names
+                           if x in problem.species], int)
+        # An element can sit on ordered and on disordered positions at once.
+        centers = []
+        if a in problem.species:
+            centers.append((problem.species.index(a), np.arange(problem.n), points))
+        if a in fixed:
+            centers.append((-1, fixed[a], cell.frac[fixed[a]]))
+        for center, index, positions in centers:
             near = neighbour_numbers(cell.lattice, positions, points, radius)
             count = np.zeros(len(positions), int)
-        else:
-            near = np.zeros((len(positions), problem.n), int)
-            count = neighbour_numbers(
-                cell.lattice, positions, cell.frac[fixed[b]], radius).sum(axis=1)
-        problem.coordination.append(Coordination(
-            center, centers, near, neighbour, count, low, high))
+            for x in names:
+                if x in fixed:
+                    count += neighbour_numbers(cell.lattice, positions,
+                                               cell.frac[fixed[x]], radius).sum(axis=1)
+            problem.coordination.append(Coordination(
+                center, index, near, labels, count, low, high))
 
 
 def shortest_translation(lattice: np.ndarray) -> float:
