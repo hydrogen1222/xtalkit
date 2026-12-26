@@ -2,6 +2,7 @@
 
 import csv
 import itertools
+import json
 
 import pytest
 
@@ -370,3 +371,18 @@ def test_overlapping_partial_positions_are_reported(tmp_path, capsys):
     out = tmp_path / "out"
     assert main_with(["order", "list", cif, "-o", str(out)]) == 0
     assert "add --min-distance" in capsys.readouterr().out
+
+
+def test_top_replays_the_lowest_distinct_minima(tmp_path, bi2o3):
+    source, out = tmp_path / "lowest", tmp_path / "top"
+    assert main_with(["order", "lowest", bi2o3, "--supercell", "2", "2", "1",
+                      "--charges", "Bi:3", "O:-2", "--restarts", "6",
+                      "--steps", "20", "-o", str(source)]) == 0
+    assert main_with(["order", "top", bi2o3, "--from", str(source), "-n", "3",
+                      "-o", str(out)]) == 0
+    manifest = json.loads((source / "manifest.json").read_text())
+    expected = sorted({round(v, 4) for v in manifest["restart_minima_eV"]})[:3]
+    with open(out / "summary.csv", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [round(float(r["ewald_eV"]), 4) for r in rows] == expected
+    assert all((out / r["file"]).exists() for r in rows)

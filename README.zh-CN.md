@@ -283,6 +283,8 @@ uv run xtalkit order lowest LPSC.cif --supercell 1 2 3 \
 ```
 
 - `--jobs` 是进程数（`0` 表示全部核心），不影响结果。
+- `lowest` 保留的几个结构可能能量完全相同。要拿能量**互不相同**的前 10 个，用 `order top` 重放对应的那几次搜索（不必重跑全部）：
+  `uv run xtalkit order top LPSC.cif --from lowest -n 10 --jobs 0 -o top10`
 - 热点循环用 numba 编译，第一次运行会多花几秒。
 - 程序结束前会用 pymatgen 重算前几个结构的能量作核对（`--verify`）。
 - 价态相同的元素（如都按 -2 的 O 和 S）在静电模型里无法区分，它们之间的排布需要用 DFT 或势函数来定。

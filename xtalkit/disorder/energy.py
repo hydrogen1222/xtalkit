@@ -135,6 +135,11 @@ class EwaldModel:
         return float(q @ self.aa @ q + self.field @ q + self.constant)
 
 
+def default_steps(problem: Problem) -> int:
+    """Swaps per restart when ``--steps`` is not given."""
+    return max(20_000, 1000 * problem.n)
+
+
 def anneal(problem: Problem, model: EwaldModel, keep: int = 10,
            steps: int | None = None, restarts: int = 32, seed: int = 0,
            t_start: float = 2.0, t_end: float = 0.02,
@@ -152,7 +157,7 @@ def anneal(problem: Problem, model: EwaldModel, keep: int = 10,
     from xtalkit.disorder.parallel import Prepared, anneal_chains, child_seed
 
     if steps is None:
-        steps = max(20_000, 1000 * problem.n)
+        steps = default_steps(problem)
     if keep < 1 or steps < 1 or restarts < 1:
         raise ValueError("keep, steps and restarts must be at least 1")
     seeds = [child_seed(seed, k) for k in range(restarts)]

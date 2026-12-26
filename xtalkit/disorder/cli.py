@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import heapq
+import json
 import os
 import sys
 
@@ -21,7 +23,7 @@ _OVERLAP = 1.0  # Å; closer than this two atoms cannot both be there
 def add_parser(sub, path_type) -> None:
     order = sub.add_parser(
         "order",
-        help="Order a disordered CIF: check, count, list, sample, lowest",
+        help="Order a disordered CIF: check, count, list, sample, lowest, top",
         description="Turn partial occupancies into ordered structures. Start "
                     "with: xtalkit order check your.cif",
     )
@@ -41,6 +43,20 @@ def add_parser(sub, path_type) -> None:
     listing = command("list", "Write every inequivalent configuration")
     sample = command("sample", "Write random inequivalent configurations")
     lowest = command("lowest", "Search for low point-charge (Ewald) energy")
+    top = command("top", "Rebuild the lowest distinct-energy structures of an "
+                         "`order lowest` run")
+    top.add_argument("--from", dest="source", type=path_type, required=True,
+                     help="output directory of that `order lowest` run")
+    top.add_argument("-n", "--number", type=int, default=10,
+                     help="different energies to write (default: 10)")
+    top.add_argument("-o", "--output", type=path_type, required=True,
+                     help="new or empty output directory")
+    top.add_argument("--format", choices=["vasp", "cif"], default="vasp")
+    top.add_argument("--jobs", type=int, default=1,
+                     help="processes to use (0 = every core; default 1)")
+    top.add_argument("--verify", type=int, default=3,
+                     help="recheck this many energies with pymatgen "
+                          "(default 3; 0 to skip)")
     hybrid = command("hybrid", "Enumerate the framework disorder and sample "
                                "the rest (e.g. Li) inside each framework")
     export = command("export", "Write enumlib or SHRY input to run by hand")
@@ -422,6 +438,67 @@ def _lowest(args, parent) -> None:
                  restart_minima_eV=[round(v, 6) for v in minima])
 
 
+def _top(args, parent) -> None:
+    """One structure for each of the lowest distinct minima of an earlier search.
+
+    Every restart has its own seed, so only the wanted ones are run again.
+    """
+    from xtalkit.disorder.energy import EwaldModel, default_steps, parse_charges
+    from xtalkit.disorder.generate import degeneracy_of
+    from xtalkit.disorder.parallel import Prepared, anneal_chains, child_seed
+
+    path = os.path.join(args.source, "manifest.json")
+    with open(path, encoding="utf-8") as handle:
+        manifest = json.load(handle)
+    minima = manifest.get("restart_minima_eV")
+    if not minima:
+        raise ValueError(f"{path} was not written by `order lowest`")
+    if manifest["input_sha256"] != sha256_file(args.cif):
+        raise ValueError("this is not the CIF that the search used")
+    if args.number < 1 or args.verify < 0:
+        raise ValueError("--number must be at least 1 and --verify at least 0")
+    old = argparse.Namespace(**{
+        **manifest["arguments"], "cif": args.cif, "output": args.output,
+        "format": args.format, "verify": args.verify})
+
+    chosen: list[int] = []
+    for k in sorted(range(len(minima)), key=minima.__getitem__):
+        if not chosen or minima[k] - minima[chosen[-1]] > 1e-4:
+            chosen.append(k)
+        if len(chosen) == args.number:
+            break
+
+    (name, cell, reduce_basis), = _cells(old, parent)
+    problem = _problem(old, cell)
+    model = EwaldModel(problem, parse_charges(old.charges))
+    writer = _Writer(old, ["cell", "ewald_eV", "relative_eV", "degeneracy",
+                           "restart"])
+    bar = Progress("重放搜索链", len(chosen))
+    chains = anneal_chains(
+        Prepared(problem, model), 1, old.steps or default_steps(problem),
+        [child_seed(old.seed, k) for k in chosen], 2.0, 0.02,
+        worker_count(args.jobs))
+    kept = []
+    for done, (k, (energies, states)) in enumerate(zip(chosen, chains), 1):
+        if abs(float(energies[0]) - minima[k]) > 1e-4:
+            raise RuntimeError(
+                f"restart {k + 1} gave {float(energies[0]):.6f} eV, the search "
+                f"recorded {minima[k]:.6f} eV; run `order top` with the same "
+                "xtalkit version and machine as the search")
+        kept.append((model.energy(states[0]), states[0]))
+        bar.update(done)
+    for k, (energy, labels) in zip(chosen, kept):
+        writer.add(problem, labels, reduce_basis, cell=name,
+                   ewald_eV=f"{energy:.6f}",
+                   relative_eV=f"{energy - kept[0][0]:.6f}",
+                   degeneracy=degeneracy_of(problem, labels), restart=k + 1)
+    _verify(old, problem, writer, kept)
+    if len(kept) < args.number:
+        print(f"[WARN] the search only has {len(kept)} different energies")
+    writer.close(parent, search="replayed simulated annealing, not proven optimal",
+                 source=os.path.abspath(args.source))
+
+
 def run(args) -> int:
     try:
         from xtalkit.disorder.model import load_parent
@@ -445,6 +522,7 @@ def run(args) -> int:
             from xtalkit.disorder import workflow
 
             {"count": _count, "sample": _sample, "lowest": _lowest,
+             "top": _top,
              "list": workflow.run_list, "export": workflow.run_export,
              "screen": workflow.run_screen, "hybrid": workflow.run_hybrid,
              "crosscheck": workflow.run_crosscheck,
