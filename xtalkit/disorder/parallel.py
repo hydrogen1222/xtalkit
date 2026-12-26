@@ -1,118 +1,135 @@
-"""Sampling and annealing spread over several processes."""
+"""Sampling and annealing in fixed-size pieces, on one or several processes.
+
+Each block of samples and each annealing chain has its own seed derived from
+``--seed``, so results do not depend on the number of processes.
+"""
 
 from __future__ import annotations
 
-import concurrent.futures as cf
-import multiprocessing as mp
-
 import numpy as np
 
+from xtalkit.disorder import kernels
 from xtalkit.disorder.generate import canonical_key
-from xtalkit.disorder.sampling import sample_configurations
 from xtalkit.progress import process_pool
 
-BATCH = 20  # small for steady progress; fixed, so results do not depend on workers
+BLOCK = 2000  # samples drawn by one independent chain
+REJECTIONS = 2000  # consecutive failures before switching to the random walk
 
 _STATE: dict = {}
 
 
-def _init(problem, model=None, counter=None):
-    _STATE.update(problem=problem, model=model, counter=counter)
-
-
-def _child_seed(seed: int, index: int) -> int:
+def child_seed(seed: int, index: int) -> int:
     return int(np.random.SeedSequence([seed, index]).generate_state(1)[0])
 
 
-def _sample_batch(number: int, seed: int):
-    problem = _STATE["problem"]
-    result = sample_configurations(problem, number, seed)
-    return ([(labels, degeneracy, canonical_key(problem, labels))
-             for labels, degeneracy in result.configurations], result.method)
+class Prepared:
+    """What every block or chain needs, computed once."""
+
+    def __init__(self, problem, model=None):
+        self.problem, self.model = problem, model
+        self.rules = kernels.compile_rules(problem)
+        self.base = (np.zeros(problem.n, np.int64) if problem.base is None
+                     else problem.base.astype(np.int64))
+        for slots, counts in zip(problem.orbit_slots, problem.counts):
+            self.base[slots] = np.repeat(np.arange(len(counts)), counts)
+
+    def start(self) -> np.ndarray:
+        """An allowed configuration, using the current generator state."""
+        found, labels = kernels.find_allowed(self.base, self.rules, 200_000)
+        if not found:
+            raise ValueError(
+                "no configuration satisfying the rules was found; the rules may "
+                "be contradictory for this composition and cell")
+        return labels
+
+    def draw(self, number: int, seed: int) -> tuple[np.ndarray, str]:
+        """Uniform draws (rejecting rule breakers), else a swap random walk."""
+        constrained = self.problem.constrained
+        kernels.seed_generator(seed)
+        out = np.empty((number, self.problem.n), np.int64)
+        filled = kernels.uniform_draws(self.base, self.rules, out, constrained,
+                                       REJECTIONS)
+        if filled == number:
+            return out, "rejection" if constrained else "uniform random"
+        kernels.walk(self.start(), self.rules, out[filled:], 5)
+        return out, "swap random walk"
 
 
-def sample_parallel(problem, number: int, seed: int, workers: int):
-    """Yield ``(labels, degeneracy, method)``, distinct up to symmetry.
+def _init(prepared):
+    _STATE["prepared"] = prepared
 
-    Draws are made in batches of ``BATCH``, each with its own seed derived
-    from ``seed``, and merged in batch order. Extra batches replace duplicates
-    between batches; it gives up once a whole round adds nothing.
+
+def _sample_block(number: int, seed: int, prepared=None):
+    prepared = prepared or _STATE["prepared"]
+    labels, method = prepared.draw(number, seed)
+    energies = None
+    model = prepared.model
+    if model is not None:
+        q = model.values[labels]
+        energies = (np.einsum("ij,ij->i", q @ model.aa, q)
+                    + q @ model.field + model.constant)
+    keys = [canonical_key(prepared.problem, row) for row in labels]
+    return labels, energies, keys, method
+
+
+def sample_blocks(prepared, number: int, seed: int, workers: int):
+    """Yield ``(labels, energy, method)`` for distinct configurations.
+
+    Extra blocks replace symmetry duplicates; it gives up once a whole round
+    adds nothing.
     """
     if number < 1:
         raise ValueError("number of samples must be at least 1")
     seen: set[bytes] = set()
     found = index = 0
-    with process_pool(workers, _init, (problem,)) as pool:
+    pool = (process_pool(workers, _init, (prepared,))
+            if workers > 1 and number > BLOCK else None)
+    try:
         while found < number:
             missing = number - found
-            sizes = [min(BATCH, missing - start)
-                     for start in range(0, missing, BATCH)]
-            futures = [pool.submit(_sample_batch, size,
-                                   _child_seed(seed, index + k))
-                       for k, size in enumerate(sizes)]
+            sizes = [min(BLOCK, missing - at) for at in range(0, missing, BLOCK)]
+            seeds = [child_seed(seed, index + k) for k in range(len(sizes))]
             index += len(sizes)
+            if pool:
+                blocks = pool.map(_sample_block, sizes, seeds)
+            else:
+                blocks = map(_sample_block, sizes, seeds, [prepared] * len(sizes))
             added = 0
-            for future in futures:
-                batch, method = future.result()
-                for labels, degeneracy, key in batch:
+            for labels, energies, keys, method in blocks:
+                for row, key in enumerate(keys):
                     if found < number and key not in seen:
                         seen.add(key)
                         found += 1
                         added += 1
-                        yield labels, degeneracy, method
+                        yield (labels[row],
+                               None if energies is None else float(energies[row]),
+                               method)
             if not added:
                 return
+    finally:
+        if pool:
+            pool.shutdown(cancel_futures=True)
 
 
-def _anneal_group(keep, steps, restarts, seed):
-    from xtalkit.disorder.energy import anneal
-
-    counter = _STATE["counter"]
-    last = [0]
-
-    def report(step):
-        with counter.get_lock():
-            counter.value += step - last[0]
-        last[0] = step
-
-    minima: list[float] = []
-    found = anneal(_STATE["problem"], _STATE["model"], keep=keep, steps=steps,
-                   restarts=restarts, seed=seed, restart_minima=minima,
-                   progress=report)
-    return found, minima
+def _anneal_one(keep, steps, seed, t_start, t_end, prepared=None):
+    prepared = prepared or _STATE["prepared"]
+    model = prepared.model
+    kernels.seed_generator(seed)
+    start = prepared.start()
+    return kernels.anneal_chain(
+        start, prepared.rules, np.ascontiguousarray(model.aa), model.values,
+        model.field, model.constant,
+        np.ascontiguousarray(prepared.problem.permutations.astype(np.int64)),
+        keep, steps, t_start, t_end)
 
 
-def anneal_parallel(problem, model, keep, steps, restarts, seed, workers,
-                    progress=None, restart_minima: list | None = None):
-    """Share ``restarts`` annealing chains among ``workers`` processes.
-
-    Each group of chains has its own derived seed, so results repeat for the
-    same seed *and* the same number of processes.
-    """
-    groups = [len(g) for g in np.array_split(np.arange(restarts), workers)
-              if len(g)]
-    counter = mp.get_context("spawn").Value("q", 0)
-    with process_pool(len(groups), _init, (problem, model, counter)) as pool:
-        futures = [pool.submit(_anneal_group, keep, steps, size,
-                               _child_seed(seed, k))
-                   for k, size in enumerate(groups)]
-        pending = set(futures)
-        while pending:
-            done, pending = cf.wait(pending, timeout=0.5,
-                                    return_when=cf.FIRST_EXCEPTION)
-            for future in done:
-                future.result()
-            if progress:
-                progress(counter.value // len(groups))
-    best: dict[bytes, tuple] = {}
-    offset = 0
-    for size, future in zip(groups, futures):
-        found, minima = future.result()
-        for energy, labels, degeneracy, restart in found:
-            key = canonical_key(problem, labels)
-            if key not in best or energy < best[key][0]:
-                best[key] = (energy, labels, degeneracy, restart + offset)
-        if restart_minima is not None:
-            restart_minima.extend(minima)
-        offset += size
-    return sorted(best.values(), key=lambda item: item[0])[:keep]
+def anneal_chains(prepared, keep, steps, seeds, t_start, t_end, workers):
+    """Yield the result of every chain, in order."""
+    args = [[value] * len(seeds) for value in (keep, steps)]
+    temps = [[value] * len(seeds) for value in (t_start, t_end)]
+    if workers > 1 and len(seeds) > 1:
+        with process_pool(min(workers, len(seeds)), _init, (prepared,)) as pool:
+            yield from pool.map(_anneal_one, *args, seeds, *temps)
+    else:
+        yield from map(_anneal_one, *args, seeds, *temps,
+                       [prepared] * len(seeds))

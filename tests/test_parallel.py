@@ -60,31 +60,26 @@ def _problem(cif):
         parent, matrix_from_input(parent, np.diag((2, 2, 1)))))
 
 
-def test_parallel_sampling_is_distinct_and_independent_of_workers(mixed, monkeypatch):
+def test_sampling_is_distinct_and_independent_of_workers(mixed, monkeypatch):
     from xtalkit.disorder import parallel
     from xtalkit.disorder.generate import canonical_key
 
-    monkeypatch.setattr(parallel, "BATCH", 20)
+    monkeypatch.setattr(parallel, "BLOCK", 20)
     problem = _problem(mixed)
     runs = []
-    for workers in (2, 3):
-        rows = list(parallel.sample_parallel(problem, 70, 5, workers))
+    for workers in (1, 3):
+        rows = list(parallel.sample_blocks(parallel.Prepared(problem), 70, 5, workers))
         keys = [canonical_key(problem, labels) for labels, _, _ in rows]
         assert len(keys) == 70 == len(set(keys))
         runs.append(keys)
     assert runs[0] == runs[1]
 
 
-def test_parallel_anneal_finds_the_serial_minimum(mixed):
+def test_annealing_does_not_depend_on_workers(mixed):
     from xtalkit.disorder.energy import EwaldModel, anneal
-    from xtalkit.disorder.parallel import anneal_parallel
 
     problem = _problem(mixed)
     model = EwaldModel(problem, {"Li": 1, "P": 0.75, "B": 0.25, "S": -2, "O": -2})
-    serial = anneal(problem, model, keep=3, steps=3000, restarts=8)
-    steps: list[int] = []
-    minima: list[float] = []
-    spread = anneal_parallel(problem, model, 3, 3000, 8, 0, 2,
-                             progress=steps.append, restart_minima=minima)
-    assert len(minima) == 8 and steps[-1] == 3000
-    assert spread[0][0] == pytest.approx(serial[0][0], abs=1e-6)
+    one = anneal(problem, model, keep=3, steps=3000, restarts=6)
+    two = anneal(problem, model, keep=3, steps=3000, restarts=6, workers=2)
+    assert [round(e, 6) for e, *_ in one] == [round(e, 6) for e, *_ in two]

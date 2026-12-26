@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import heapq
 import os
 import sys
 
@@ -109,7 +110,17 @@ def add_parser(sub, path_type) -> None:
     sample.add_argument("--seed", type=int, default=0)
     for p in (sample, lowest):
         p.add_argument("--jobs", type=int, default=1,
-                       help="processes to use (0 = every core; default 1)")
+                       help="processes to use (0 = every core; default 1); "
+                            "does not change the result")
+    sample.add_argument("--charges", nargs="+",
+                        help="score every sample with these formal charges and "
+                             "write only the lowest, e.g. Li:1 P:5 S:-2 Cl:-1")
+    sample.add_argument("--keep", type=int, default=100,
+                        help="with --charges: structures to write (default 100)")
+    for p in (sample, lowest):
+        p.add_argument("--verify", type=int, default=3,
+                       help="recheck this many kept energies with pymatgen "
+                            "(default 3; 0 to skip)")
     lowest.add_argument("--charges", nargs="+", required=True,
                         help="e.g. Li:1 P:5 S:-2 Cl:-1")
     lowest.add_argument("--keep", type=int, default=10,
@@ -280,65 +291,118 @@ def _count(args, parent) -> None:
               "cell are included here; `order list` leaves them out)")
 
 
+def _convergence_points(total: int) -> list[int]:
+    points = [m * 10**e for e in range(2, 10) for m in (1, 3)]
+    return [p for p in points if p < total] + [total]
+
+
+def _verify(args, problem, writer, kept) -> None:
+    """Check the kept structures with code independent of the fast kernels."""
+    from pymatgen.core import Structure
+
+    from xtalkit.disorder.energy import parse_charges
+    from xtalkit.ewald import compute_ewald_energy
+
+    broken = sum(not problem.is_allowed(labels) for _, labels in kept)
+    if broken:
+        raise RuntimeError(f"internal error: {broken} kept structure(s) break "
+                           "the rules; please report this")
+    number = min(args.verify, len(kept))
+    if not number:
+        return
+    worst = 0.0
+    for (energy, _), row in zip(kept[:number], writer.rows):
+        structure = Structure.from_file(os.path.join(writer.directory, row["file"]))
+        other = compute_ewald_energy(structure, charges=parse_charges(args.charges))
+        worst = max(worst, abs(other - energy))
+    if worst > 1e-3:
+        raise RuntimeError(f"internal error: energies differ from pymatgen by "
+                           f"{worst:.4f} eV; please report this")
+    print(f"[核对] 前 {number} 个结构用 pymatgen 重算，最大偏差 {worst:.1e} eV；"
+          f"保留的 {len(kept)} 个结构都满足规则")
+
+
 def _sample(args, parent) -> None:
-    from xtalkit.disorder.parallel import sample_parallel
-    from xtalkit.disorder.sampling import sample_configurations
+    from xtalkit.disorder.energy import EwaldModel, parse_charges
+    from xtalkit.disorder.generate import degeneracy_of
+    from xtalkit.disorder.parallel import Prepared, sample_blocks
 
     (name, cell, reduce_basis), = _cells(args, parent)
     problem = _problem(args, cell)
+    model = (EwaldModel(problem, parse_charges(args.charges))
+             if args.charges else None)
+    if args.keep < 1 or args.verify < 0:
+        raise ValueError("--keep must be at least 1 and --verify at least 0")
     workers = worker_count(args.jobs)
-    writer = _Writer(args, ["cell", "degeneracy"])
-    bar = Progress("抽样", args.number)
-    if workers == 1:
-        result = sample_configurations(problem, args.number, args.seed,
-                                       progress=bar.update)
-        method = result.method
-        bar = Progress("写结构文件", len(result.configurations))
-        for labels, degeneracy in result.configurations:
+    writer = _Writer(args, ["cell", "degeneracy"] if model is None else
+                     ["cell", "ewald_eV", "relative_eV", "degeneracy", "sample"])
+    bar = Progress("抽样" if model is None else "抽样并计算静电能", args.number)
+    used: list[str] = []
+    energies: list[float] = []
+    heap: list = []  # the lowest --keep, as (-energy, -sample, labels)
+    for count, (labels, energy, method) in enumerate(sample_blocks(
+            Prepared(problem, model), args.number, args.seed, workers), 1):
+        if method not in used:
+            used.append(method)
+        if model is None:
             writer.add(problem, labels, reduce_basis, cell=name,
-                       degeneracy=degeneracy)
-            bar.update(len(writer.rows))
-    else:
-        # Written as they arrive, so an interrupted run keeps what it made.
-        used = []
-        for labels, degeneracy, method in sample_parallel(
-                problem, args.number, args.seed, workers):
-            writer.add(problem, labels, reduce_basis, cell=name,
-                       degeneracy=degeneracy)
-            if method not in used:
-                used.append(method)
-            bar.update(len(writer.rows))
-        method = " / ".join(used)
-    if len(writer.rows) < args.number:
-        print(f"[WARN] only {len(writer.rows)} distinct configuration(s) found")
+                       degeneracy=degeneracy_of(problem, labels))
+        else:
+            energies.append(energy)
+            entry = (-energy, -count, labels.copy())
+            if len(heap) < args.keep:
+                heapq.heappush(heap, entry)
+            elif entry[0] > heap[0][0]:
+                heapq.heapreplace(heap, entry)
+        bar.update(count)
+    total = len(writer.rows) if model is None else len(energies)
+    if total < args.number:
+        print(f"[WARN] only {total} distinct configuration(s) found")
+    method = " / ".join(used)
     print(f"method: {method}")
-    writer.close(parent, method=method)
+    details = {"method": method, "sampled": total}
+    if model is not None:
+        ranked = sorted(heap, reverse=True)
+        kept = [(-e, labels) for e, _, labels in ranked]
+        for (energy, labels), (_, count, _) in zip(kept, ranked):
+            writer.add(problem, labels, reduce_basis, cell=name,
+                       ewald_eV=f"{energy:.6f}",
+                       relative_eV=f"{energy - kept[0][0]:.6f}",
+                       degeneracy=degeneracy_of(problem, labels), sample=-count)
+        _verify(args, problem, writer, kept)
+        lowest = np.minimum.accumulate(energies)
+        table = [(n, float(lowest[n - 1])) for n in _convergence_points(total)]
+        print("\n收敛情况（前 N 个样本中的最低静电能）:")
+        print(f"  {'N':>10}  最低静电能 (eV)")
+        for n, value in table:
+            print(f"  {n:>10}  {value:.3f}")
+        last = int(np.argmin(energies)) + 1
+        print(f"最低值在第 {last} 个样本出现（共 {total} 个）。曲线走平只说明继续"
+              "随机抽难有收获，不代表达到全局最低；找更低的用 `order lowest`。\n")
+        for filename, header, rows in (
+                ("energies.csv", "sample,ewald_eV",
+                 ((i, f"{v:.6f}") for i, v in enumerate(energies, 1))),
+                ("convergence.csv", "samples,lowest_eV",
+                 ((n, f"{v:.6f}") for n, v in table))):
+            with open(os.path.join(writer.directory, filename), "w",
+                      newline="", encoding="utf-8") as handle:
+                handle.write(header + "\n")
+                csv.writer(handle).writerows(rows)
+    writer.close(parent, **details)
 
 
 def _lowest(args, parent) -> None:
     from xtalkit.disorder.energy import EwaldModel, anneal, parse_charges
-    from xtalkit.disorder.parallel import anneal_parallel
 
     (name, cell, reduce_basis), = _cells(args, parent)
     problem = _problem(args, cell)
     model = EwaldModel(problem, parse_charges(args.charges))
     minima: list[float] = []
     workers = worker_count(args.jobs)
-    steps = args.steps
-    if steps is None:
-        steps = max(20_000, 1000 * problem.n)
-    if args.keep < 1 or steps < 1 or args.restarts < 1:
-        raise ValueError("keep, steps and restarts must be at least 1")
-    bar = Progress("模拟退火（步数）", steps)
-    if workers == 1:
-        found = anneal(problem, model, keep=args.keep, steps=steps,
-                       restarts=args.restarts, seed=args.seed,
-                       restart_minima=minima, progress=bar.update)
-    else:
-        found = anneal_parallel(problem, model, args.keep, steps,
-                                args.restarts, args.seed, workers,
-                                progress=bar.update, restart_minima=minima)
-        bar.update(steps)
+    bar = Progress("模拟退火（搜索链）", args.restarts)
+    found = anneal(problem, model, keep=args.keep, steps=args.steps,
+                   restarts=args.restarts, seed=args.seed,
+                   restart_minima=minima, progress=bar.update, workers=workers)
     hits = sum(value - found[0][0] < 1e-4 for value in minima)
     print(f"lowest energy reached by {hits} of {len(minima)} restarts")
     if hits < 2:
@@ -350,6 +414,8 @@ def _lowest(args, parent) -> None:
         writer.add(problem, labels, reduce_basis, cell=name, ewald_eV=f"{energy:.6f}",
                    relative_eV=f"{energy - found[0][0]:.6f}",
                    degeneracy=degeneracy, restart=restart + 1)
+    _verify(args, problem, writer, [(e, labels) for e, labels, _, _ in found])
+    print(f"最低静电能: {found[0][0]:.3f} eV")
     print("Ewald point-charge energies are for screening only; relax the "
           "candidates with DFT or a potential.")
     writer.close(parent, search="simulated annealing, not proven optimal",

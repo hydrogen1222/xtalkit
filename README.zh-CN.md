@@ -264,22 +264,28 @@ uv run xtalkit shry verify SHRY_run --target-formula Li6PS5Cl
 > 物理上不可能同时有 Li。枚举工具并不知道这一点，会生成很多这种"两个位置都被占"的构型。
 > 枚举之后最好按最短 Li–Li 距离过滤一遍，再进入下一步。
 
-### 多核和进度
+### 大量抽样：一条命令完成抽样、打分、挑选
 
-`order sample`、`order lowest`、`ewald` 都可以用 `--jobs` 指定进程数（`0` 表示用全部核心），并在屏幕上显示进度和预计剩余时间。
+给 `order sample` 加上 `--charges`，抽样的同时计算静电能，只写出能量最低的 `--keep` 个结构，不用再单独跑 `ewald`。
 
 ```bash
-# 抽 10 万个，100 个进程
 uv run xtalkit order sample LPSC.cif --supercell 1 2 3 -n 100000 --seed 1 \
-    --jobs 100 --format cif -o samples
-# 批量算静电能
-uv run xtalkit ewald samples --charges Li:1 P:5 S:-2 Cl:-1 \
-    --jobs 100 --top-n 100 --group --out ranking.csv
+    --charges Li:1 P:5 S:-2 Cl:-1 --keep 100 -o sampled
 ```
 
-- `sample --jobs` 大于 1 时，结构边抽边写，中途停止也能保留已写出的文件（此时还没有 `summary.csv`）。同一个 `--seed`，进程数不同（只要大于 1）结果相同；和 `--jobs 1` 的结果不同。
-- `lowest --jobs` 把 `--restarts` 条搜索链分给各进程，所以 `--restarts` 至少要和进程数一样大才能用满；结果取决于 `--seed` 和进程数。
-- 把屏幕输出重定向到文件时，进度每 10 秒记一行。
+输出目录里有：能量最低的 100 个结构、`summary.csv`、全部样本的能量 `energies.csv`，以及收敛表 `convergence.csv`（前 N 个样本中的最低能量，屏幕上也会打印）。
+
+找静电能更低的结构用模拟退火，通常远比随机抽样有效：
+
+```bash
+uv run xtalkit order lowest LPSC.cif --supercell 1 2 3 \
+    --charges Li:1 P:5 S:-2 Cl:-1 --restarts 32 --jobs 0 -o lowest
+```
+
+- `--jobs` 是进程数（`0` 表示全部核心），不影响结果。
+- 热点循环用 numba 编译，第一次运行会多花几秒。
+- 程序结束前会用 pymatgen 重算前几个结构的能量作核对（`--verify`）。
+- 价态相同的元素（如都按 -2 的 O 和 S）在静电模型里无法区分，它们之间的排布需要用 DFT 或势函数来定。
 
 ## 最后：用 Ewald 能挑出低能构型
 

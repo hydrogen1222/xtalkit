@@ -7,14 +7,11 @@ a substitute for them.
 
 from __future__ import annotations
 
-import heapq
-
 import numpy as np
 
 from xtalkit.disorder.generate import canonical_key, degeneracy_of
 from xtalkit.disorder.model import VACANCY
 from xtalkit.disorder.problem import Problem
-from xtalkit.disorder.sampling import find_allowed, movable_orbits, random_labels
 
 
 def parse_charges(tokens) -> dict[str, float]:
@@ -138,128 +135,38 @@ class EwaldModel:
         return float(q @ self.aa @ q + self.field @ q + self.constant)
 
 
-def _propose(problem: Problem, orbits, weights, labels, rng):
-    """One swap per chain: ``(i, j)`` in the same orbit, different species."""
-    chains = len(labels)
-    i = np.empty(chains, int)
-    j = np.empty(chains, int)
-    chosen = rng.choice(len(orbits), size=chains, p=weights)
-    for k, slots in enumerate(orbits):
-        rows = np.flatnonzero(chosen == k)
-        if not len(rows):
-            continue
-        first = slots[rng.integers(len(slots), size=len(rows))]
-        different = labels[rows][:, slots] != labels[rows, first][:, None]
-        score = np.where(different, rng.random(different.shape), -1.0)
-        i[rows] = first
-        j[rows] = slots[score.argmax(axis=1)]
-    return i, j
-
-
-def _still_allowed(problem: Problem, new, i, j) -> np.ndarray:
-    """Which chains obey all rules after swapping (they did before)."""
-    ok = np.ones(len(new), bool)
-    if problem.conflict is not None:
-        everywhere = np.arange(problem.n)[None, :]
-        for site in (i, j):
-            label = new[np.arange(len(new)), site]
-            clash = problem.conflict[site[:, None], label[:, None],
-                                     everywhere, new]
-            ok &= ~clash.any(axis=1) & ~problem.banned[site, label]
-    if problem.coordination:
-        for row in np.flatnonzero(ok):
-            ok[row] = not problem.coordination_violations(new[row])
-    return ok
-
-
 def anneal(problem: Problem, model: EwaldModel, keep: int = 10,
            steps: int | None = None, restarts: int = 32, seed: int = 0,
            t_start: float = 2.0, t_end: float = 0.02,
-           restart_minima: list | None = None,
-           progress=None):
+           restart_minima: list | None = None, progress=None,
+           workers: int = 1):
     """Simulated annealing over swaps; returns the lowest distinct minima found.
 
-    ``restarts`` independent chains run side by side for ``steps`` swaps each
-    (default: 1000 per disordered position, at least 20000). Returns a list of
+    ``restarts`` independent chains run for ``steps`` swaps each (default:
+    1000 per disordered position, at least 20000). Returns a list of
     ``(energy, labels, degeneracy, restart)`` sorted by energy, where
     ``restart`` is the chain that met the structure first; pass a list as
     ``restart_minima`` to collect the best energy of every chain. Temperatures
     are in eV and only steer the search. Nothing proves global optimality.
     """
+    from xtalkit.disorder.parallel import Prepared, anneal_chains, child_seed
+
     if steps is None:
         steps = max(20_000, 1000 * problem.n)
     if keep < 1 or steps < 1 or restarts < 1:
         raise ValueError("keep, steps and restarts must be at least 1")
-    rng = np.random.default_rng(seed)
-    heap: list = []          # max-heap on energy via negation
-    kept: set[bytes] = set()
-    counter = 0
-
-    def offer(energy, labels, restart):
-        nonlocal counter
-        if len(heap) >= keep and energy >= -heap[0][0] - 1e-9:
-            return
-        key = canonical_key(problem, labels)
-        if key in kept:
-            return
-        kept.add(key)
-        counter += 1
-        entry = (-energy, counter, key, labels.copy(), restart)
-        if len(heap) < keep:
-            heapq.heappush(heap, entry)
-        else:
-            kept.discard(heapq.heappushpop(heap, entry)[2])
-
-    labels = np.array([
-        find_allowed(problem, rng) if problem.constrained
-        else random_labels(problem, rng) for _ in range(restarts)])
-    energy = np.array([model.energy(x) for x in labels])
-    potential = np.array([model.potential(x) for x in labels])
-    lowest = energy.copy()
-    for chain in range(restarts):
-        offer(energy[chain], labels[chain], chain)
-
-    orbits = movable_orbits(problem)
-    if orbits:
-        weights = np.array([len(o) for o in orbits], float)
-        weights /= weights.sum()
-    rows = np.arange(restarts)
-    cooling = (t_end / t_start) ** (1 / max(steps - 1, 1))
-    temperature = t_start
-    values, aa = model.values, model.aa
-    diagonal = np.diag(aa)
-    for step in range(steps if orbits else 0):
-        if progress and step % 500 == 0:
-            progress(step)
-        temperature *= cooling
-        i, j = _propose(problem, orbits, weights, labels, rng)
-        new = labels.copy()
-        new[rows, i], new[rows, j] = labels[rows, j], labels[rows, i]
-        change = values[labels[rows, j]] - values[labels[rows, i]]
-        delta = (change * (potential[rows, i] - potential[rows, j])
-                 + change**2 * (diagonal[i] + diagonal[j] - 2 * aa[i, j]))
-        accept = rng.random(restarts) < np.exp(np.minimum(-delta / temperature, 0))
-        if problem.constrained and accept.any():
-            chosen = np.flatnonzero(accept)
-            accept[chosen] = _still_allowed(problem, new[chosen], i[chosen],
-                                            j[chosen])
-        moved = np.flatnonzero(accept)
-        if not len(moved):
-            continue
-        labels[moved] = new[moved]
-        energy[moved] += delta[moved]
-        potential[moved] += 2 * change[moved, None] * (aa[i[moved]] - aa[j[moved]])
-        if step % 1000 == 999:  # stop round-off from accumulating
-            energy = np.array([model.energy(x) for x in labels])
-            potential = np.array([model.potential(x) for x in labels])
-        lowest = np.minimum(lowest, energy)
-        worst = -heap[0][0] if len(heap) >= keep else np.inf
-        for chain in moved[energy[moved] < worst - 1e-9]:
-            offer(energy[chain], labels[chain], int(chain))
-    if progress:
-        progress(steps)
-    if restart_minima is not None:
-        restart_minima.extend(float(v) for v in lowest)
-    found = [(model.energy(x), x, degeneracy_of(problem, x), restart)
-             for _, _, _, x, restart in heap]
-    return sorted(found, key=lambda item: item[0])
+    seeds = [child_seed(seed, k) for k in range(restarts)]
+    best: dict[bytes, tuple] = {}
+    chains = anneal_chains(Prepared(problem, model), keep, steps, seeds,
+                           t_start, t_end, workers)
+    for chain, (energies, states) in enumerate(chains):
+        for value, labels in zip(energies, states):
+            key = canonical_key(problem, labels)
+            if key not in best:
+                best[key] = (model.energy(labels), labels,
+                             degeneracy_of(problem, labels), chain)
+        if restart_minima is not None:
+            restart_minima.append(float(energies.min()))
+        if progress:
+            progress(chain + 1)
+    return sorted(best.values(), key=lambda item: item[0])[:keep]
