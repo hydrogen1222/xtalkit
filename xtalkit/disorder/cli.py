@@ -47,11 +47,13 @@ def add_parser(sub, path_type) -> None:
     screen = command("screen", "Check structures made by enumlib, SHRY or "
                                "by hand; remove duplicates, apply rules")
     crosscheck = command("crosscheck", "Compare native, enumlib and SHRY")
+    goac = command("goac", "Optimise with an external GOAC checkout and check "
+                           "its structures")
     screen.add_argument("paths", nargs="+",
                         help="structure files or engine output directories")
 
     for p in (count, listing, sample, lowest, hybrid, export, screen,
-              crosscheck):
+              crosscheck, goac):
         size = p.add_mutually_exclusive_group()
         size.add_argument("--supercell", nargs="+", metavar="N",
                           help="3 or 9 integers, multiples of YOUR cell "
@@ -65,7 +67,7 @@ def add_parser(sub, path_type) -> None:
         p.add_argument("--allow-rounding", action="store_true",
                        help="round atom counts that are not whole "
                             "(changes the composition)")
-    for p in (listing, sample, lowest, hybrid, screen):
+    for p in (listing, sample, lowest, hybrid, screen, goac):
         p.add_argument("--min-distance", action="append", metavar="A-B:D",
                        help="never place A and B closer than D Å (repeatable)")
         p.add_argument("--coordination", action="append", metavar="A-B:R:N",
@@ -131,6 +133,21 @@ def add_parser(sub, path_type) -> None:
     lowest.add_argument("--restarts", type=int, default=32,
                         help="independent searches run together (default: 32)")
     lowest.add_argument("--seed", type=int, default=0)
+    goac.add_argument("--goac-dir", type=path_type, required=True,
+                      help="your compiled clone of GOAC")
+    goac.add_argument("--charges", nargs="+", required=True,
+                      help="e.g. Li:1 P:5 S:-2 Cl:-1")
+    goac.add_argument("--solver", default="random-sa",
+                      help="GOAC solver (default: %(default)s)")
+    goac.add_argument("-n", "--number", type=int, default=8,
+                      help="independent GOAC runs / solutions (default: 8)")
+    goac.add_argument("--goac-options", type=path_type,
+                      help="solver option file passed to GOAC -y")
+    goac.add_argument("--goac-python",
+                      help="Python that GOAC was compiled for "
+                           "(default: the one running xtalkit)")
+    goac.add_argument("--jobs", type=int, default=0,
+                      help="OpenMP threads for GOAC (0 = leave to GOAC)")
 
 
 def _volumes(text: str) -> list[int]:
@@ -443,8 +460,10 @@ def run(args) -> int:
             print(describe(parent, parse_charges(args.charges)))
         else:
             from xtalkit.disorder import workflow
+            from xtalkit.disorder.goac import run_goac
 
             {"count": _count, "sample": _sample, "lowest": _lowest,
+             "goac": run_goac,
              "list": workflow.run_list, "export": workflow.run_export,
              "screen": workflow.run_screen, "hybrid": workflow.run_hybrid,
              "crosscheck": workflow.run_crosscheck,
