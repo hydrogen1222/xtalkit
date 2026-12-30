@@ -651,8 +651,8 @@ def build_parser() -> argparse.ArgumentParser:
   xtalkit build --help
 
 Run xtalkit without a subcommand to open the interactive terminal interface.
-Chinese manual: https://github.com/hydrogen1222/xtalkit/blob/master/README.zh-CN.md
-Project and English manual: https://github.com/hydrogen1222/xtalkit""",
+Chinese manual: https://github.com/hydrogen1222/xtalkit/blob/master/docs/manual.zh-CN.md
+English manual: https://github.com/hydrogen1222/xtalkit/blob/master/docs/manual.md""",
     )
     parser.add_argument("--version", action="version", version=f"xtalkit {__version__}")
     sub = parser.add_subparsers(dest="command")

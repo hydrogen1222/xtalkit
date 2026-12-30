@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MANUALS = [
     ROOT / "README.md",
     ROOT / "README.zh-CN.md",
-    ROOT / "docs/user/shry-enumeration.md",
-    ROOT / "docs/user/shry-enumeration.zh-CN.md",
+    ROOT / "docs/manual.md",
+    ROOT / "docs/manual.zh-CN.md",
 ]
 
 
@@ -33,19 +33,23 @@ def test_manual_has_no_internal_drafting_language(manual):
     assert not [phrase for phrase in forbidden if phrase in text]
 
 
-@pytest.mark.parametrize("manual", [ROOT / "README.md", ROOT / "README.zh-CN.md"])
-def test_main_manual_is_navigable_and_covers_every_command(manual):
+@pytest.mark.parametrize("manual", MANUALS)
+def test_manual_covers_every_command(manual):
     text = manual.read_text(encoding="utf-8")
-    assert len(text.splitlines()) < 600
     for command in (
         "mark", "skeleton", "info", "fetch", "enumerate", "shry",
-        "ewald", "build",
+        "order", "ewald", "build",
     ):
-        assert f"`{command}`" in text
+        assert re.search(rf"(`|xtalkit ){command}\b", text), command
 
 
-def test_shry_guides_cover_each_review_stage():
-    for manual in MANUALS[2:]:
-        text = manual.read_text(encoding="utf-8")
-        for stage in ("prepare", "count", "enum", "verify", "postprocess"):
-            assert stage in text
+@pytest.mark.parametrize("manual", MANUALS[2:])
+def test_manual_covers_order_and_shry_stages(manual):
+    text = manual.read_text(encoding="utf-8")
+    for command in (
+        "check", "count", "list", "sample", "lowest", "converge", "compare",
+        "top", "hybrid", "export", "screen", "crosscheck", "goac",
+    ):
+        assert f"xtalkit order {command}" in text, command
+    for stage in ("prepare", "count", "enum", "verify", "postprocess"):
+        assert f"xtalkit shry {stage}" in text, stage

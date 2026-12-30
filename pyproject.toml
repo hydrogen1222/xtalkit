@@ -18,7 +18,7 @@ xtalkit = "xtalkit.cli:main"
 
 [project.urls]
 Repository = "https://github.com/hydrogen1222/xtalkit"
-Documentation = "https://github.com/hydrogen1222/xtalkit/blob/master/README.zh-CN.md"
+Documentation = "https://github.com/hydrogen1222/xtalkit/blob/master/docs/manual.zh-CN.md"
 
 [build-system]
 requires = ["setuptools>=61.0"]
