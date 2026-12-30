@@ -20,7 +20,8 @@ def occupants(problem: Problem, labels: np.ndarray) -> list[tuple[str, np.ndarra
         name = chosen.get(i) or next(iter(parent.orbits[cell.orbit[i]]["species"]))
         if name != VACANCY:
             atoms.append((name, cell.frac[i]))
-    order = list(dict.fromkeys(name for name, _ in atoms))
+    # Same element order in every file, so one POTCAR fits them all.
+    order = list(dict.fromkeys(x for o in parent.orbits for x in o["species"]))
     atoms.sort(key=lambda a: order.index(a[0]))
     return atoms
 

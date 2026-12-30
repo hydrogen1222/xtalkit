@@ -11,7 +11,7 @@ dependencies = [
 # `enumerate` subcommand only — keeps the core (mark/skeleton/info/fetch)
 # lightweight. Install with:  uv sync --extra enumerate
 [project.optional-dependencies]
-enumerate = ["pymatgen>=2024.5", "spglib>=2.5"]
+enumerate = ["pymatgen>=2024.5", "spglib>=2.5", "numba>=0.61"]
 
 [project.scripts]
 xtalkit = "xtalkit.cli:main"
