@@ -160,7 +160,7 @@ uv run xtalkit order lowest LPSC.cif --charges Li:1 P:5 S:-2 Cl:-1 \
 
 - `--supercell 2 1 1` multiplies **your CIF cell**; `--volume 4` counts **primitive** cells (`count` and `list` visit every cell shape of that size and accept `1-4`).
 - Output is POSCAR (`--format cif` for CIF), with `summary.csv` (degeneracy, energy) and `manifest.json`.
-- `--coordination B-O:2.4:3` keeps arrangements where every B has exactly 3 O within 2.4 Å (`1-3` for a range). It selects among existing sites and **does not move atoms to real bond lengths**; relax afterwards.
+- `--coordination B-O:2.4:3` keeps arrangements where every B has exactly 3 O within 2.4 Å (`1-3` for a range); `P-S+O:2.4:4` counts S and O together. It selects among existing sites and **does not move atoms to real bond lengths**; relax afterwards.
 - Non-integer atom counts are refused; `--allow-rounding` changes the composition, so check charge balance.
 - `lowest` is simulated annealing, not a proof of the minimum. It reports how many restarts reached the lowest energy and warns when only one did; then raise `--steps` and `--restarts`.
 
@@ -195,6 +195,14 @@ The optional postprocess stage and recovery steps are in the [SHRY guide](docs/u
 > **Argyrodite caveat**: 48h Li sites come in pairs less than 1 Å apart, which cannot both hold Li.
 > The enumerators do not know this and will produce such configurations. Filter by the shortest
 > Li–Li distance after enumeration.
+
+### Same input, three engines
+
+`order list --engine native|enumlib|shry` enumerates one supercell; `crosscheck` requires all three to give the same set. `hybrid --random Li` enumerates the framework disorder and places Li at random inside each framework. `export` writes enumlib or SHRY input with a `run.sh` to run by hand, and `screen` reads the results back (composition check, duplicates, rules, Ewald).
+
+Do not use `shry --sample` as a random sample: its picks are strongly correlated. enum.x may not finish when several sites are disordered at once.
+
+`order sample`, `order lowest` and `ewald` accept `--jobs N` (0 = all cores) and report progress and estimated time remaining. With `--charges`, `order sample` also scores every sample, writes only the lowest ones and prints a convergence table.
 
 ## Finally: rank by Ewald energy
 

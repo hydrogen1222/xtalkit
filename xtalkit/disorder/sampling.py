@@ -12,7 +12,8 @@ from xtalkit.disorder.problem import Problem
 
 def random_labels(problem: Problem, rng) -> np.ndarray:
     """Uniform random labelled configuration with the right composition."""
-    labels = np.zeros(problem.n, np.int8)
+    labels = (np.zeros(problem.n, np.int8) if problem.base is None
+              else problem.base.copy())
     for slots, counts in zip(problem.orbit_slots, problem.counts):
         pool = np.repeat(np.arange(len(counts)), counts)
         labels[slots] = rng.permutation(pool)
@@ -72,7 +73,8 @@ class SampleResult:
 
 
 def sample_configurations(problem: Problem, number: int, seed: int = 0,
-                          max_rejections: int = 2000) -> SampleResult:
+                          max_rejections: int = 2000,
+                          progress=None) -> SampleResult:
     """Draw up to ``number`` symmetry-inequivalent configurations.
 
     Without rules every labelled configuration is equally likely, so a class
@@ -121,4 +123,6 @@ def sample_configurations(problem: Problem, number: int, seed: int = 0,
         repeats = 0
         seen.add(key)
         out.append((labels.copy(), degeneracy_of(problem, labels)))
+        if progress:
+            progress(len(out))
     return SampleResult(out, draws, method)

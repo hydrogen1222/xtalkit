@@ -183,7 +183,7 @@ def test_batch_ewald_parallel_branch(monkeypatch):
 
     monkeypatch.setattr("xtalkit.ewald.iter_structure_entries", lambda paths, layout="flat": entries)
     monkeypatch.setattr("xtalkit.ewald._score_structure_entry", fake_score)
-    monkeypatch.setattr("xtalkit.ewald.cf.ProcessPoolExecutor", FakeExecutor)
+    monkeypatch.setattr("xtalkit.ewald.process_pool", FakeExecutor)
 
     rows = batch_ewald(["/tmp"], jobs=4)
 
