@@ -233,6 +233,39 @@ uv run xtalkit order screen LPSC_SCl.cif job --supercell 2 1 1 \
 - enumlib 和 SHRY 本身不认识 `--min-distance`、`--coordination`，这些规则是 xtalkit 在结果上过滤的。
 - 有填充规则时，`hybrid` 的权重是近似的：没有计入不同骨架下合法 Li 排法数目的差别。
 
+### 可选：用 GOAC 做交叉检查
+
+[GOAC](https://iffgit.fz-juelich.de/k.koester/goac) 是别人写的点电荷能优化器（MIT 许可证）。xtalkit **不包含它的代码**，只调用你自己克隆、编译的那一份。用它的结果请引用：K. Köster, T. Binninger, P. Kaghazchi, *npj Comput. Mater.* **11**, 202 (2025), [doi:10.1038/s41524-025-01690-7](https://doi.org/10.1038/s41524-025-01690-7)。
+
+编译一次（需要 `gfortran`；`XTALKIT` 换成你的 xtalkit 目录）：
+
+```bash
+XTALKIT=$HOME/xtalkit
+git clone https://iffgit.fz-juelich.de/k.koester/goac.git ~/goac
+cd ~/goac/GOAC
+for m in GOAC ABCEwald; do
+  FC=gfortran uv run --project $XTALKIT --extra enumerate --with meson --with ninja \
+    python -m numpy.f2py -c $m.f90 -m $m --backend meson --dep openmp
+done
+```
+
+运行（回到 xtalkit 目录）：
+
+```bash
+uv run xtalkit order goac LPSC_BO.cif --goac-dir ~/goac --supercell 1 2 3 --allow-rounding \
+    --charges Li:1 P:5 B:3 S:-2 O:-2 Cl:-1 \
+    --min-distance Li-Li:2.2 --coordination P-S+O:2.4:3-4 --coordination B-S+O:2.4:3-4 \
+    -n 8 -o goac_run
+```
+
+`goac_run/summary.csv` 按能量排序，`obeys_rules` 一列说明是否满足距离和配位规则。
+
+注意：
+
+- **GOAC 不认识距离和配位规则**，xtalkit 只能事后检查。无序很复杂时（比如上面这个胞），它的低能结构可能全部不合格，这时用 `order lowest`。
+- 默认的 `random-sa` 每条链走 1000 万步，几百个原子的胞要跑很久。想改步数用 `--goac-options 文件`（格式见 GOAC 文档）。
+- 直接运行原版 GOAC 时，新版 pymatgen 会给超胞里的位点改名（`Li1_1`、`Li1_2`…），部分占据会被悄悄舍成 0 个原子。`order goac` 启动时恢复了原来的名字，读回结果时还会核对组分和能量。
+
 原有的两条路线仍然保留。**用 `enumerate`**（需要 enumlib）：
 
 ```bash
