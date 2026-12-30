@@ -162,7 +162,7 @@ uv run xtalkit order lowest LPSC.cif --charges Li:1 P:5 S:-2 Cl:-1 \
 - Output is POSCAR (`--format cif` for CIF), with `summary.csv` (degeneracy, energy) and `manifest.json`.
 - `--coordination B-O:2.4:3` keeps arrangements where every B has exactly 3 O within 2.4 Å (`1-3` for a range); `P-S+O:2.4:4` counts S and O together. It selects among existing sites and **does not move atoms to real bond lengths**; relax afterwards.
 - Non-integer atom counts are refused; `--allow-rounding` changes the composition, so check charge balance.
-- `lowest` is simulated annealing, not a proof of the minimum. It reports how many restarts reached the lowest energy and warns when only one did; then raise `--steps` and `--restarts`.
+- `lowest` is simulated annealing, not a proof of the minimum. It reports how many restarts reached the lowest energy and warns when only one did; then run `order converge`.
 
 Algorithms and validation: [disorder engine notes](docs/dev/disorder-engine.md).
 
@@ -203,6 +203,17 @@ The optional postprocess stage and recovery steps are in the [SHRY guide](docs/u
 Do not use `shry --sample` as a random sample: its picks are strongly correlated. enum.x may not finish when several sites are disordered at once.
 
 `order sample`, `order lowest` and `ewald` accept `--jobs N` (0 = all cores) and report progress and estimated time remaining. With `--charges`, `order sample` also scores every sample, writes only the lowest ones and prints a convergence table.
+
+### Has the low-energy search converged?
+
+The default `--steps` of `lowest` is often too small for a large supercell. `order converge` raises the steps level by level, repeats each level with several seeds and stops once the energy settles:
+
+```bash
+uv run xtalkit order converge LPSC.cif --supercell 1 2 3 --min-distance Li-Li:2.2 \
+  --charges Li:1 P:5 S:-2 Cl:-1 --jobs 0 -o LPSC_converged
+```
+
+It is converged when both hold within `--tolerance` (default 1 meV/atom): the seeds agree at the largest number of steps, and the lowest energy stayed put over the last two increases of the steps. The output holds the lowest structures of different energy, `convergence.csv` and `convergence.png`. `order compare LPSC_lowest_*` applies the same test to finished `order lowest` runs. Converged means reproducible, not a proof of the global minimum.
 
 ## Finally: rank by Ewald energy
 

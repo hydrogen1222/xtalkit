@@ -144,14 +144,15 @@ def anneal(problem: Problem, model: EwaldModel, keep: int = 10,
            steps: int | None = None, restarts: int = 32, seed: int = 0,
            t_start: float = 2.0, t_end: float = 0.02,
            restart_minima: list | None = None, progress=None,
-           workers: int = 1):
+           workers: int = 1, keep_per_chain: int | None = None):
     """Simulated annealing over swaps; returns the lowest distinct minima found.
 
     ``restarts`` independent chains run for ``steps`` swaps each (default:
     1000 per disordered position, at least 20000). Returns a list of
     ``(energy, labels, degeneracy, restart)`` sorted by energy, where
     ``restart`` is the chain that met the structure first; pass a list as
-    ``restart_minima`` to collect the best energy of every chain. Temperatures
+    ``restart_minima`` to collect the best energy of every chain. Every chain
+    returns its ``keep_per_chain`` (default: ``keep``) lowest. Temperatures
     are in eV and only steer the search. Nothing proves global optimality.
     """
     from xtalkit.disorder.parallel import Prepared, anneal_chains, child_seed
@@ -162,7 +163,8 @@ def anneal(problem: Problem, model: EwaldModel, keep: int = 10,
         raise ValueError("keep, steps and restarts must be at least 1")
     seeds = [child_seed(seed, k) for k in range(restarts)]
     best: dict[bytes, tuple] = {}
-    chains = anneal_chains(Prepared(problem, model), keep, steps, seeds,
+    chains = anneal_chains(Prepared(problem, model), keep_per_chain or keep,
+                           steps, seeds,
                            t_start, t_end, workers)
     for chain, (energies, states) in enumerate(chains):
         for value, labels in zip(energies, states):
