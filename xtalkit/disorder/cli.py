@@ -23,7 +23,8 @@ _OVERLAP = 1.0  # Å; closer than this two atoms cannot both be there
 def add_parser(sub, path_type) -> None:
     order = sub.add_parser(
         "order",
-        help="Order a disordered CIF: check, count, list, sample, lowest, top",
+        help="Order a disordered CIF: check, count, list, sample, lowest, "
+             "converge",
         description="Turn partial occupancies into ordered structures. Start "
                     "with: xtalkit order check your.cif",
     )
@@ -43,6 +44,19 @@ def add_parser(sub, path_type) -> None:
     listing = command("list", "Write every inequivalent configuration")
     sample = command("sample", "Write random inequivalent configurations")
     lowest = command("lowest", "Search for low point-charge (Ewald) energy")
+    converge = command("converge", "Repeat the `order lowest` search with more "
+                                   "seeds and steps until its energy converges")
+    compare_help = ("Compare finished `order lowest` runs and judge whether "
+                    "they converged")
+    compare = commands.add_parser("compare", help=compare_help,
+                                  description=compare_help)
+    compare.add_argument("directories", nargs="+", type=path_type,
+                         help="output directories of `order lowest`")
+    compare.set_defaults(func=_compare)
+    for p in (converge, compare):
+        p.add_argument("--tolerance", type=float, default=1.0,
+                       help="largest energy difference accepted as converged, "
+                            "in meV/atom (default: 1)")
     top = command("top", "Rebuild the lowest distinct-energy structures of an "
                          "`order lowest` run")
     top.add_argument("--from", dest="source", type=path_type, required=True,
@@ -68,7 +82,7 @@ def add_parser(sub, path_type) -> None:
     screen.add_argument("paths", nargs="+",
                         help="structure files or engine output directories")
 
-    for p in (count, listing, sample, lowest, hybrid, export, screen,
+    for p in (count, listing, sample, lowest, converge, hybrid, export, screen,
               crosscheck, goac):
         size = p.add_mutually_exclusive_group()
         size.add_argument("--supercell", nargs="+", metavar="N",
@@ -83,7 +97,7 @@ def add_parser(sub, path_type) -> None:
         p.add_argument("--allow-rounding", action="store_true",
                        help="round atom counts that are not whole "
                             "(changes the composition)")
-    for p in (listing, sample, lowest, hybrid, screen, goac):
+    for p in (listing, sample, lowest, converge, hybrid, screen, goac):
         p.add_argument("--min-distance", action="append", metavar="A-B:D",
                        help="never place A and B closer than D Å (repeatable)")
         p.add_argument("--coordination", action="append", metavar="A-B:R:N",
@@ -126,7 +140,7 @@ def add_parser(sub, path_type) -> None:
     listing.add_argument("--seed", type=int, default=0)
     sample.add_argument("-n", "--number", type=int, default=20)
     sample.add_argument("--seed", type=int, default=0)
-    for p in (sample, lowest):
+    for p in (sample, lowest, converge):
         p.add_argument("--jobs", type=int, default=1,
                        help="processes to use (0 = every core; default 1); "
                             "does not change the result")
@@ -135,20 +149,35 @@ def add_parser(sub, path_type) -> None:
                              "write only the lowest, e.g. Li:1 P:5 S:-2 Cl:-1")
     sample.add_argument("--keep", type=int, default=100,
                         help="with --charges: structures to write (default 100)")
-    for p in (sample, lowest):
+    for p in (sample, lowest, converge):
         p.add_argument("--verify", type=int, default=3,
                        help="recheck this many kept energies with pymatgen "
                             "(default 3; 0 to skip)")
-    lowest.add_argument("--charges", nargs="+", required=True,
-                        help="e.g. Li:1 P:5 S:-2 Cl:-1")
-    lowest.add_argument("--keep", type=int, default=10,
-                        help="number of low-energy structures (default: 10)")
+    for p in (lowest, converge):
+        p.add_argument("--charges", nargs="+", required=True,
+                       help="e.g. Li:1 P:5 S:-2 Cl:-1")
+        p.add_argument("--keep", type=int, default=10,
+                       help="number of low-energy structures (default: 10)")
+        p.add_argument("--restarts", type=int, default=32,
+                       help="independent chains per seed (default: 32)")
+        p.add_argument("--seed", type=int, default=0,
+                       help="random seed; converge starts from this one "
+                            "(default: 0)")
+    converge.add_argument("--steps", type=int, default=None,
+                          help="swaps per chain to start with (default: 1000 "
+                               "per disordered position, at least 20000)")
+    converge.add_argument("--factor", type=float, default=3.0,
+                          help="multiply the steps by this each time "
+                               "(default: 3)")
+    converge.add_argument("--max-steps", type=int, default=None,
+                          help="stop here even if not converged (default: 100 "
+                               "times the first)")
+    converge.add_argument("--seeds", type=int, default=3,
+                          help="seeds compared at every number of steps "
+                               "(default: 3)")
     lowest.add_argument("--steps", type=int, default=None,
                         help="swaps per restart (default: 1000 per disordered "
                              "position, at least 20000)")
-    lowest.add_argument("--restarts", type=int, default=32,
-                        help="independent searches run together (default: 32)")
-    lowest.add_argument("--seed", type=int, default=0)
     goac.add_argument("--goac-dir", type=path_type, required=True,
                       help="your compiled clone of GOAC")
     goac.add_argument("--charges", nargs="+", required=True,
@@ -425,7 +454,13 @@ def _sample(args, parent) -> None:
 
 
 def _lowest(args, parent) -> None:
-    from xtalkit.disorder.energy import EwaldModel, anneal, parse_charges
+    from xtalkit.disorder.energy import (
+        EwaldModel,
+        anneal,
+        default_steps,
+        parse_charges,
+    )
+    from xtalkit.disorder.output import occupants
 
     (name, cell, reduce_basis), = _cells(args, parent)
     problem = _problem(args, cell)
@@ -440,7 +475,8 @@ def _lowest(args, parent) -> None:
     print(f"lowest energy reached by {hits} of {len(minima)} restarts")
     if hits < 2:
         print("[WARN] only one search reached this energy; a lower one may "
-              "exist. Rerun with another --seed or a larger --steps and compare")
+              "exist. `xtalkit order converge` repeats the search with more "
+              "steps and seeds until the energy settles")
     writer = _Writer(args, ["cell", "ewald_eV", "relative_eV", "degeneracy",
                             "restart"])
     for energy, labels, degeneracy, restart in found:
@@ -452,6 +488,8 @@ def _lowest(args, parent) -> None:
     print("Ewald point-charge energies are for screening only; relax the "
           "candidates with DFT or a potential.")
     writer.close(parent, search="simulated annealing, not proven optimal",
+                 steps=args.steps or default_steps(problem),
+                 atoms=len(occupants(problem, found[0][1])),
                  restart_minima_eV=[round(v, 6) for v in minima])
 
 
@@ -516,6 +554,17 @@ def _top(args, parent) -> None:
                  source=os.path.abspath(args.source))
 
 
+def _compare(args) -> int:
+    from xtalkit.disorder.convergence import run_compare
+
+    try:
+        run_compare(args)
+        return 0
+    except (ValueError, RuntimeError, OSError) as exc:
+        print(f"[ERR] {exc}", file=sys.stderr)
+        return 1
+
+
 def run(args) -> int:
     try:
         from xtalkit.disorder.model import load_parent
@@ -537,10 +586,11 @@ def run(args) -> int:
             print(describe(parent, parse_charges(args.charges)))
         else:
             from xtalkit.disorder import workflow
+            from xtalkit.disorder.convergence import run_converge
             from xtalkit.disorder.goac import run_goac
 
             {"count": _count, "sample": _sample, "lowest": _lowest,
-             "top": _top,
+             "top": _top, "converge": run_converge,
              "goac": run_goac,
              "list": workflow.run_list, "export": workflow.run_export,
              "screen": workflow.run_screen, "hybrid": workflow.run_hybrid,

@@ -169,7 +169,7 @@ uv run xtalkit order lowest LPSC.cif --charges Li:1 P:5 S:-2 Cl:-1 \
 - 默认输出 POSCAR，`--format cif` 换成 CIF；每次都附带 `summary.csv`（简并度、能量）和 `manifest.json`（参数记录）。
 - `--coordination B-O:2.4:3` 表示"每个 B 周围 2.4 Å 内恰好 3 个 O"，也可以写范围 `1-3`；`P-S+O:2.4:4` 表示 S 和 O 合起来算。它只在现有位点上挑选排法，**不会把原子挪到真实键长**，结构仍需弛豫。
 - 占据数凑不成整数时默认拒绝；`--allow-rounding` 会改变成分，之后要自己确认电中性。
-- `lowest` 是模拟退火，不保证找到全局最低。运行结束会报告几次独立搜索达到了同一个最低能量；只有 1 次时会警告，这时应加大 `--steps`、`--restarts`。
+- `lowest` 是模拟退火，不保证找到全局最低。运行结束会报告几次独立搜索达到了同一个最低能量；只有 1 次时会警告，这时用 `order converge` 做[收敛测试](#低能搜索收敛了没有)。
 
 算法和验证依据见 [无序引擎说明](docs/dev/disorder-engine.md)。
 
@@ -321,6 +321,33 @@ uv run xtalkit order lowest LPSC.cif --supercell 1 2 3 \
 - 热点循环用 numba 编译，第一次运行会多花几秒。
 - 程序结束前会用 pymatgen 重算前几个结构的能量作核对（`--verify`）。
 - 价态相同的元素（如都按 -2 的 O 和 S）在静电模型里无法区分，它们之间的排布需要用 DFT 或势函数来定。
+
+### 低能搜索收敛了没有
+
+`lowest` 的默认步数对大超胞往往不够。`order converge` 自动逐级加大步数、每级换几个种子重复，能量稳定后停止：
+
+```bash
+uv run xtalkit order converge LPSC.cif --supercell 1 2 3 --min-distance Li-Li:2.2 \
+    --charges Li:1 P:5 S:-2 Cl:-1 --jobs 0 -o LPSC_converged
+```
+
+同时满足下面两条才判为收敛，阈值默认 1 meV/atom，用 `--tolerance` 修改：
+
+1. **种子**：最大步数下，不同种子的最低能量之差不超过阈值；
+2. **步数**：最后两次加大步数，最低能量的变化都在阈值内。只看一次不够，搜索可能碰巧停滞。
+
+输出目录里有能量互不相同的低能结构（`--keep`，默认 10 个）、收敛表 `convergence.csv` 和收敛图 `convergence.png`。
+默认每级 3 个种子（`--seeds`）、每个种子 32 条独立的退火链（`--restarts`），步数每次乘 3（`--factor`），上限是起始步数的 100 倍（`--max-steps`）。到上限还没收敛会明确警告，结构照常写出。
+
+已经跑过几次 `order lowest`，直接比较，不用重跑：
+
+```bash
+uv run xtalkit order compare LPSC_lowest_*
+```
+
+CIF、超胞、电荷或规则不同的结果不能比较，程序会拒绝。
+
+收敛只说明搜索结果可重复，**不证明它是全局最低**，也不代表 DFT 能量最低。
 
 ## 最后：用 Ewald 能挑出低能构型
 
