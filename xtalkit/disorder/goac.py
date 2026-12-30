@@ -36,7 +36,7 @@ def code_directory(path: str) -> str:
                    for n in names):
             raise ValueError(
                 f"GOAC is not compiled ({module} missing in {candidate}); see "
-                "the GOAC section of README.zh-CN.md")
+                "the GOAC section of docs/manual.zh-CN.md")
     return os.path.abspath(candidate)
 
 

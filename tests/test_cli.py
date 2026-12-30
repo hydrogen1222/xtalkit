@@ -34,7 +34,7 @@ def test_cli_top_level_help_points_to_a_real_first_step():
     assert "xtalkit info --sg 216" in result.stdout
     assert '--atom "Na 4a"' in result.stdout
     assert "without a subcommand" in result.stdout
-    assert "README.zh-CN.md" in result.stdout
+    assert "docs/manual.zh-CN.md" in result.stdout
 
 
 def test_cli_info():

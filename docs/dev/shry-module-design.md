@@ -2,7 +2,7 @@
 
 This document describes the invariants and external interfaces that must remain
 true when the SHRY workflow is changed. User instructions live in
-`docs/user/shry-enumeration.md` and its Chinese translation.
+chapter 7 of `docs/manual.md` and its Chinese version.
 
 ## Module boundaries
 
